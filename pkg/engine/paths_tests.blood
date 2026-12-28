@@ -1,0 +1,45 @@
+namespace engine
+
+const CREATE: str = "{\"Env\":[\"P=C:\\\\nao\"],\"Labels\":{\"dir\":\"C:\\\\nao\"},\"HostConfig\":{\"Binds\":[\"C:\\\\Meus Docs\\\\a:/x:ro\",\"dados:/y\"],\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"d:/b\",\"Target\":\"/z\"}]}}"
+const CREATED: str = "{\"Env\":[\"P=C:\\\\nao\"],\"Labels\":{\"dir\":\"C:\\\\nao\"},\"HostConfig\":{\"Binds\":[\"/mnt/c/Meus Docs/a:/x:ro\",\"dados:/y\"],\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"/mnt/d/b\",\"Target\":\"/z\"}]}}"
+
+fn told(size: u64, body: str) -> str { "POST /v1.52/containers/create?name=a HTTP/1.1\r\nHost: d\r\nContent-Length: $size\r\n\r\n$body" }
+
+test "only mounted folders change, wherever the bytes are cut" {
+    let around = "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"
+    let upload = "POST /build HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nC:\\\\a\r\n0\r\n\r\n"
+    let sent = "$around$upload${told(CREATE.len(), CREATE)}$around"
+    let want = "$around$upload${told(CREATED.len(), CREATED)}$around"
+    let raw = std.bytes.of_str(sent)
+    for cut in 0..raw.len() {
+        let r = Requests {}
+        let out = std.bytes.Bytes.new()
+        r.feed(raw.view_of()[0..cut], mut out)
+        r.feed(raw.view_of()[cut..raw.len()], mut out)
+        assert std.text.from_utf8_lossy(out.view_of()) == want
+    }
+}
+
+test "after an upgrade every byte passes untouched and at once" {
+    let r = Requests {}
+    let out = std.bytes.Bytes.new()
+    r.feed(b"POST /exec/1/start HTTP/1.1\r\nUpgrade: tcp\r\nContent-Length: 2\r\n\r\n{}", mut out)
+    let before = out.len()
+    r.feed(b"\x00\xffPOST /containers/create", mut out)
+    assert out.len() == before + 25u64
+}
+
+test "broken lengths and endless heads never get stuck" {
+    let r = Requests {}
+    let out = std.bytes.Bytes.new()
+    r.feed(b"POST /x HTTP/1.1\r\nContent-Length: nada\r\n\r\nabc", mut out)
+    assert r.phase is .Raw
+    let long = Requests {}
+    long.feed(Vec.filled<u8>(MAX_HEAD + 1u64, 65u8).view_of(), mut out)
+    assert long.phase is .Raw && long.held.len() == 0u64
+}
+
+test "linux paths and volume names stay as they are" {
+    assert linux_path(b"/var/run/docker.sock:/s").view_of() == b"/var/run/docker.sock:/s"
+    assert linux_path(b"c:dados").view_of() == b"c:dados"
+}

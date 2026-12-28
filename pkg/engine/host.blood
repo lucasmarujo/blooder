@@ -1,0 +1,263 @@
+namespace engine
+
+pub const PIPE: str = r"\\.\pipe\blooder_engine"
+const LISTENERS: u64 = 8u64
+const FOREVER: u32 = 0xFFFF_FFFFu32
+const CHANNEL_KEY: u64 = 0u64
+const MAX_TRIES: u64 = 5u64
+const MAX_PAUSE_S: u64 = 30u64
+const STEADY_NS: u64 = 60_000_000_000u64
+const DRAIN_MS: u32 = 200u32
+const EXIT_WAIT_MS: u32 = 15000u32
+
+linear struct Peer {
+    key: u64
+    pipe: u64
+    lane: bridge.Lane
+    reads: Slot
+    writes: Slot
+    open: bool = false
+    reading: bool = false
+    writing: bool = false
+    half: bool = false
+    half_told: bool = false
+    half_sent: bool = false
+    broken: bool = false
+    requests: Requests
+    outbox: std.bytes.Bytes
+    passed: u64 = 0u64
+}
+
+linear struct Host {
+    port: u64
+    security: u64
+    child: Child
+    reads: Slot
+    writes: Slot
+    writing: bool = false
+    out: std.bytes.Bytes
+    sent: u64 = 0u64
+    decoder: bridge.Decoder
+    chunk: Vec<u8>
+    peers: Vec<Peer> = []
+    last: u32 = 0u32
+    ready: bool = false
+    lost: bool = false
+}
+
+@derive(Copy, Eq, Show) pub enum Stopped { Asked, Crashed }
+
+fn Host.find(h: Host, key: u64) -> Option<u64> {
+    for i in 0..h.peers.len() { if h.peers[i].key == key { return .Some(i) } }
+    .None
+}
+
+priv fn Host.listen(mut h: Host, first: bool) needs { HostSys } fails { std.sys.IoError } {
+    let pipe = listen(PIPE, h.security, first)?
+    h.last += 1u32
+    let key = h.last.to_u64()
+    if HostSys.join_port(pipe, h.port, key, 0u32) == 0u64 { fail failed(PIPE) }
+    h.peers.push(Peer { key, pipe, lane: bridge.Lane.new(h.last), reads: Slot.new()?, writes: Slot.new()?, requests: Requests {}, outbox: std.bytes.Bytes.new() })
+    let i = h.peers.len() - 1u64
+    if accept(pipe, h.peers[i].reads)? { h.open(i)? }
+}
+
+priv fn Host.open(mut h: Host, i: u64) needs { HostSys } fails { std.sys.IoError } {
+    h.peers[i].open = true
+    bridge.write(mut h.out, .Open, h.peers[i].lane.id, 0u64)
+    h.listen(false)?
+}
+
+priv fn Peer.pass(mut p: Peer, mut out: std.bytes.Bytes) {
+    while p.passed < p.outbox.len() && p.lane.credit > 0u64 {
+        let end = std.num.min(p.passed + std.num.min(p.lane.credit, bridge.MAX_BODY), p.outbox.len())
+        p.lane.send(p.outbox.view_of()[p.passed..end], mut out)
+        p.passed = end
+    }
+    if p.passed == p.outbox.len() && p.passed > 0u64 {
+        p.outbox.clear()
+        p.passed = 0u64
+    }
+    if p.half && !p.half_told && p.outbox.len() == 0u64 {
+        p.half_told = true
+        bridge.write(mut out, .End, p.lane.id, 0u64)
+    }
+}
+
+fn Peer.pump(mut p: Peer, chunk: Vec<u8>, mut out: std.bytes.Bytes) needs { HostSys } fails { std.sys.IoError } {
+    if !p.open || p.broken { return }
+    p.pass(mut out)
+    if !p.writing {
+        if p.lane.waiting() > 0u64 {
+            let from = p.lane.sent
+            let size = std.num.min(p.lane.waiting(), bridge.MAX_BODY)
+            p.writing = p.writes.write(p.pipe, p.lane.queue.view_of()[from..from + size])?
+            p.broken = !p.writing
+        } else if p.lane.peer_gone {
+            p.broken = true
+        } else if p.lane.peer_done && !p.half_sent {
+            p.half_sent = true
+            p.writing = p.writes.write(p.pipe, chunk.view_of()[0..0])?
+            p.broken = !p.writing
+        }
+    }
+    if !p.reading && !p.broken && p.outbox.len() == 0u64 && p.lane.may_read() > 0u64 {
+        p.reading = p.reads.read(p.pipe, p.lane.may_read())?
+        p.broken = !p.reading
+    }
+}
+
+priv fn Peer.finished(mut p: Peer, op: u64, end: Ended, mut chunk: Vec<u8>, mut out: std.bytes.Bytes) needs { HostSys } {
+    if op == p.writes.at {
+        p.writing = false
+        if end is .Bytes(n) { if n > 0u64 { p.lane.delivered(n, mut out) } } else { p.broken = true }
+        return
+    }
+    p.reading = false
+    match end {
+        .Gone => p.broken = true
+        .Bytes(n) => if n == 0u64 {
+            p.lane.local_done = true
+            p.half = true
+        } else {
+            p.reads.take(n, mut chunk)
+            p.requests.feed(chunk.view_of()[0..n], mut p.outbox)
+        }
+    }
+}
+
+priv fn Host.obey(mut h: Host, f: bridge.Frame) fails { bridge.BadFrame } {
+    if f.kind is .Ready { h.ready = true; return }
+    let i = match h.find(f.id.to_u64()) {
+        .Some(found) => found
+        .None => return
+    }
+    match f.kind {
+        .Data => h.peers[i].lane.accept(f.body.view_of())?
+        .End => h.peers[i].lane.peer_done = true
+        .Close => h.peers[i].lane.peer_gone = true
+        .Credit => h.peers[i].lane.earn(f.amount)
+        _ => fail bridge.BadFrame {}
+    }
+}
+
+priv fn Host.flush(mut h: Host) needs { HostSys } fails { std.sys.IoError } {
+    if h.writing || h.sent == h.out.len() { return }
+    let end = std.num.min(h.sent + bridge.MAX_BODY, h.out.len())
+    h.writing = h.writes.write(h.child.input, h.out.view_of()[h.sent..end])?
+    if !h.writing { h.lost = true }
+}
+
+priv fn Host.sweep(mut h: Host) needs { HostSys } fails { std.sys.IoError } {
+    let i = 0u64
+    while i < h.peers.len() {
+        h.peers[i].pump(h.chunk, mut h.out)?
+        if !h.peers[i].broken { i += 1u64; continue }
+        if h.peers[i].open {
+            h.peers[i].open = false
+            if !h.peers[i].lane.peer_gone { bridge.write(mut h.out, .Close, h.peers[i].lane.id, 0u64) }
+            shut(h.peers[i].pipe)
+        }
+        if h.peers[i].reading || h.peers[i].writing { i += 1u64; continue }
+        if h.peers.try_remove(i) is .Some(p) {
+            let Peer { reads, writes, .. } = move p
+            reads.free()
+            writes.free()
+        }
+    }
+}
+
+priv fn Host.take_channel(mut h: Host, end: Ended) needs { HostSys } fails { std.sys.IoError, bridge.BadFrame } {
+    let n = match end {
+        .Bytes(count) => count
+        .Gone => 0u64
+    }
+    if n == 0u64 { h.lost = true; return }
+    h.reads.take(n, mut h.chunk)
+    let frames: Vec<bridge.Frame> = []
+    h.decoder.feed(h.chunk.view_of()[0..n], mut frames)?
+    for f in frames { h.obey(f)? }
+    if !h.reads.read(h.child.output, bridge.MAX_BODY)? { h.lost = true }
+}
+
+priv fn Host.channel_written(mut h: Host, end: Ended) {
+    h.writing = false
+    if end is .Bytes(n) { h.sent += n } else { h.lost = true }
+    if h.sent == h.out.len() {
+        h.out.clear()
+        h.sent = 0u64
+    }
+}
+
+priv fn Host.turn(mut h: Host) needs { HostSys } fails { std.sys.IoError, bridge.BadFrame } {
+    if next_done(h.port, FOREVER)? is .Some(done) {
+        if done.key == CHANNEL_KEY {
+            if done.op == h.writes.at { h.channel_written(done.end) } else { h.take_channel(done.end)? }
+        } else if h.find(done.key) is .Some(i) {
+            if h.peers[i].open || h.peers[i].broken { h.peers[i].finished(done.op, done.end, mut h.chunk, mut h.out) } else if done.end is .Bytes(_) { h.open(i)? } else { h.peers[i].broken = true; h.listen(false)? }
+        }
+    }
+    h.sweep()?
+    h.flush()?
+}
+
+priv fn Host.work(mut h: Host) needs { HostSys } fails { std.sys.IoError, bridge.BadFrame } {
+    for i in 0..LISTENERS { h.listen(i == 0u64)? }
+    if !h.reads.read(h.child.output, bridge.MAX_BODY)? { return }
+    while !h.lost { h.turn()? }
+}
+
+fn Host.new(line: str) -> Host needs { HostSys } fails { std.sys.IoError } {
+    let security = only_me()?
+    errdefer { let _ = HostSys.local_free(security) }
+    let port = HostSys.join_port(INVALID, 0u64, 0u64, 1u32)
+    if port == 0u64 { fail failed("port") }
+    errdefer shut(port)
+    let reads = Slot.new()?
+    errdefer reads.free()
+    let writes = Slot.new()?
+    errdefer writes.free()
+    let child = Child.start(line, security)?
+    let _ = HostSys.join_port(child.input, port, CHANNEL_KEY, 0u32)
+    let _ = HostSys.join_port(child.output, port, CHANNEL_KEY, 0u32)
+    Host { port, security, child, reads, writes, out: std.bytes.Bytes.new(), decoder: bridge.Decoder.new(), chunk: Vec.filled<u8>(bridge.MAX_BODY, 0u8) }
+}
+
+fn Host.end(move h: Host) -> Stopped needs { HostSys } {
+    for i in 0..h.peers.len() { if !h.peers[i].broken { shut(h.peers[i].pipe) } }
+    let Host { port, security, child, reads, writes, peers, .. } = move h
+    let code = child.finish(EXIT_WAIT_MS)
+    while (try next_done(port, DRAIN_MS)) is .Ok(.Some(_)) {}
+    for p in move peers {
+        let Peer { reads: r, writes: w, .. } = move p
+        r.free()
+        w.free()
+    }
+    shut(port)
+    reads.free()
+    writes.free()
+    let _ = HostSys.local_free(security)
+    if code == 0u32 { .Asked } else { .Crashed }
+}
+
+pub fn serve(line: str) -> Stopped needs { HostSys } fails { std.sys.IoError } {
+    let h = Host.new(line)?
+    let done: Option<()> = try h.work()
+    let end = h.end()
+    if done is .None { return .Crashed }
+    end
+}
+
+fn pause_s(tries: u64) -> u64 { if tries < 5u64 { 1u64 << tries } else { MAX_PAUSE_S } }
+
+pub fn keep_serving(line: str) -> bool needs { HostSys, std.sys.Clock } fails { std.sys.IoError } {
+    let tries = 0u64
+    while tries < MAX_TRIES {
+        let began = std.sys.Clock.now()
+        if serve(line)? is .Asked { return true }
+        if std.sys.Clock.now() - began > STEADY_NS { tries = 0u64 }
+        std.sys.Clock.sleep(std.time.seconds(pause_s(tries).to_i64()))
+        tries += 1u64
+    }
+    false
+}

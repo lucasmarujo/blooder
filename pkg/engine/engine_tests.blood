@@ -1,0 +1,27 @@
+namespace engine
+
+test "finds the distro in the wide text wsl.exe prints" {
+    assert listed("u\0b\0u\0n\0t\0u\0\r\0\n\0b\0l\0o\0o\0d\0e\0r\0\r\0\n\0")
+    assert listed("Ubuntu\r\nblooder\r\n")
+    assert !listed("blooder-prova\r\nUbuntu\r\n")
+    assert !listed("")
+}
+
+test "a tool's last line becomes the reason, short and clean" {
+    assert short("um\r\n\r\ncurl: (6) sem rede\r\n") == "curl: (6) sem rede"
+    assert short("") == ""
+    assert short("x".repeat(9000u64)).len() == MAX_REASON
+}
+
+test "the pause between tries grows and stops growing" {
+    assert pause_s(0u64) == 1u64 && pause_s(3u64) == 8u64 && pause_s(60u64) == MAX_PAUSE_S
+}
+
+test "a file is known by its sum" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.Fs.write("/d/a", std.bytes.of_str("abc").view_of().to_vec())?
+        assert sum_of("/d/a")? == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assert (try sum_of("/d/b")) is .Err(_)
+    }
+}

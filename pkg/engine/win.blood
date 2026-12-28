@@ -1,0 +1,243 @@
+namespace engine
+
+const INVALID: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+const DUPLEX: u32 = 3u32
+const INBOUND: u32 = 1u32
+const OUTBOUND: u32 = 2u32
+const OVERLAPPED: u32 = 0x4000_0000u32
+const FIRST_ONLY: u32 = 0x0008_0000u32
+const MESSAGES: u32 = 4u32
+const LOCAL_ONLY: u32 = 8u32
+const UNLIMITED: u32 = 255u32
+const GENERIC_READ: u32 = 0x8000_0000u32
+const GENERIC_WRITE: u32 = 0x4000_0000u32
+const SHARE_ALL: u32 = 3u32
+const OPEN_EXISTING: u32 = 3u32
+const NO_WINDOW: u32 = 0x0800_0000u32
+const NEW_GROUP: u32 = 0x0000_0200u32
+const MAX_NAME: u64 = 32768u64
+const USE_HANDLES: u64 = 0x100u64
+const STARTUP_BYTES: u64 = 104u64
+const TOKEN_QUERY: u32 = 8u32
+const TOKEN_USER: i32 = 1i32
+const PENDING: u32 = 997u32
+const MORE_DATA: u32 = 234u32
+const ALREADY_CONNECTED: u32 = 535u32
+const HEAD_BYTES: u64 = 32u64
+const ERROR_GONE: u32 = 109u32
+const ERROR_CLOSING: u32 = 232u32
+const ERROR_NO_PEER: u32 = 233u32
+const WAIT_TIMEOUT: u32 = 258u32
+const TOKEN_WORDS: u64 = 32u64
+
+@target(os: "windows")
+pub extern service HostSys {
+    fn create_named_pipe(@ptr name: [u16], mode: u32, kind: u32, most: u32, out_size: u32, in_size: u32, wait: u32, @ptr security: [u64]) -> u64 = "CreateNamedPipeW"
+    fn connect_named_pipe(pipe: u64, op: u64) -> i32 = "ConnectNamedPipe"
+    fn create_file(@ptr name: [u16], access: u32, share: u32, @ptr security: [u64], how: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    fn read_file(handle: u64, buf: u64, len: u32, read: u64, op: u64) -> i32 = "ReadFile"
+    fn write_file(handle: u64, buf: u64, len: u32, written: u64, op: u64) -> i32 = "WriteFile"
+    fn cancel_io(handle: u64, op: u64) -> i32 = "CancelIoEx"
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    fn join_port(handle: u64, port: u64, key: u64, threads: u32) -> u64 = "CreateIoCompletionPort"
+    fn next_done(port: u64, mut count: u32, mut key: u64, mut op: u64, timeout_ms: u32) -> i32 = "GetQueuedCompletionStatus"
+    fn heap() -> u64 = "GetProcessHeap"
+    fn heap_alloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc"
+    fn heap_free(heap: u64, flags: u32, at: u64) -> i32 = "HeapFree"
+    fn copy_out(@ptr mut to: [u8], from: u64, len: u64) = "RtlMoveMemory"
+    fn copy_in(to: u64, @ptr from: [u8], len: u64) -> u64 = "memcpy"
+    fn text_len(at: u64) -> i32 = "lstrlenW"
+    fn create_process(app: u64, @ptr mut line: [u16], process: u64, thread: u64, inherit: i32, flags: u32, env: u64, folder: u64, @ptr mut startup: [u64], @ptr mut info: [u64]) -> i32 = "CreateProcessW"
+    fn module_name(module: u64, @ptr mut into: [u16], most: u32) -> u32 = "GetModuleFileNameW"
+    fn wait_for(handle: u64, timeout_ms: u32) -> u32 = "WaitForSingleObject"
+    fn exit_code(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
+    fn terminate(process: u64, code: u32) -> i32 = "TerminateProcess"
+    fn this_process() -> u64 = "GetCurrentProcess"
+    fn this_id() -> u32 = "GetCurrentProcessId"
+    fn local_free(at: u64) -> u64 = "LocalFree"
+    fn last_error() -> u32 = "GetLastError"
+    fn open_token(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    fn token_info(token: u64, kind: i32, @ptr mut into: [u64], len: u32, mut used: u32) -> i32 = "GetTokenInformation"
+    fn sid_text(sid: u64, mut text: u64) -> i32 = "ConvertSidToStringSidW"
+    fn descriptor(@ptr text: [u16], revision: u32, mut made: u64, mut size: u32) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+}
+
+pub linear struct Slot { at: u64 }
+
+@derive(Copy, Eq, Show) pub enum Ended { Bytes(u64), Gone }
+
+pub struct Done { pub key: u64, pub op: u64, pub end: Ended }
+
+pub linear struct Child { process: u64, input: u64, output: u64 }
+
+fn failed(what: str) -> std.sys.IoError needs { HostSys } { std.sys.win_error_to_io(HostSys.last_error(), what) }
+
+fn wide(text: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(text) }
+
+fn shut(handle: u64) needs { HostSys } { if handle != 0u64 { let _ = HostSys.close_handle(handle) } }
+
+fn Slot.new() -> Slot needs { HostSys } fails { std.sys.IoError } {
+    let at = HostSys.heap_alloc(HostSys.heap(), 0u32, HEAD_BYTES + bridge.MAX_BODY)
+    if at == 0u64 { fail failed("slot") }
+    Slot { at }
+}
+
+fn Slot.free(move s: Slot) needs { HostSys } {
+    let Slot { at } = move s
+    let _ = HostSys.heap_free(HostSys.heap(), 0u32, at)
+}
+
+priv fn Slot.arm(s: Slot) needs { HostSys } {
+    let zero: [u8; 32] = [0u8; 32]
+    let _ = HostSys.copy_in(s.at, zero, HEAD_BYTES)
+}
+
+priv fn started(ok: i32, what: str) -> bool needs { HostSys } fails { std.sys.IoError } {
+    if ok != 0i32 { return true }
+    let code = HostSys.last_error()
+    if code == PENDING || code == MORE_DATA { return true }
+    if code == ERROR_GONE || code == ERROR_NO_PEER || code == ERROR_CLOSING { return false }
+    fail std.sys.win_error_to_io(code, what)
+}
+
+fn Slot.read(s: Slot, handle: u64, most: u64) -> bool needs { HostSys } fails { std.sys.IoError } {
+    s.arm()
+    started(HostSys.read_file(handle, s.at + HEAD_BYTES, most.to_u32(), 0u64, s.at), "read")?
+}
+
+fn Slot.write(s: Slot, handle: u64, bytes: [u8]) -> bool needs { HostSys } fails { std.sys.IoError } {
+    s.arm()
+    if bytes.len() > 0u64 { let _ = HostSys.copy_in(s.at + HEAD_BYTES, bytes, bytes.len()) }
+    started(HostSys.write_file(handle, s.at + HEAD_BYTES, bytes.len().to_u32(), 0u64, s.at), "write")?
+}
+
+fn Slot.take(s: Slot, count: u64, mut into: Vec<u8>) needs { HostSys } {
+    HostSys.copy_out(mut into.slice_mut(0u64, count), s.at + HEAD_BYTES, count)
+}
+
+fn next_done(port: u64, timeout_ms: u32) -> Option<Done> needs { HostSys } fails { std.sys.IoError } {
+    let count = 0u32
+    let key = 0u64
+    let op = 0u64
+    let ok = HostSys.next_done(port, mut count, mut key, mut op, timeout_ms)
+    if op == 0u64 {
+        if ok == 0i32 && HostSys.last_error() != WAIT_TIMEOUT { fail failed("port") }
+        return .None
+    }
+    let good = ok != 0i32 || HostSys.last_error() == MORE_DATA
+    .Some(Done { key, op, end: if good { .Bytes(count.to_u64()) } else { .Gone } })
+}
+
+fn owner() -> str needs { HostSys } fails { std.sys.IoError } {
+    let token = 0u64
+    if HostSys.open_token(HostSys.this_process(), TOKEN_QUERY, mut token) == 0i32 { fail failed("token") }
+    defer shut(token)
+    let info = Vec.filled<u64>(TOKEN_WORDS, 0u64)
+    let used = 0u32
+    if HostSys.token_info(token, TOKEN_USER, mut info.slice_mut(0u64, TOKEN_WORDS), (TOKEN_WORDS * 8u64).to_u32(), mut used) == 0i32 { fail failed("token") }
+    let text = 0u64
+    if HostSys.sid_text(info[0], mut text) == 0i32 { fail failed("sid") }
+    let size = HostSys.text_len(text).to_u64() * 2u64
+    let raw = Vec.filled<u8>(size, 0u8)
+    HostSys.copy_out(mut raw.slice_mut(0u64, size), text, size)
+    let _ = HostSys.local_free(text)
+    let letters: Vec<u8> = [raw[i * 2u64] for i in 0..raw.len() / 2u64]
+    std.text.from_utf8_lossy(letters.view_of())
+}
+
+fn only_me() -> u64 needs { HostSys } fails { std.sys.IoError } {
+    let made = 0u64
+    let size = 0u32
+    let me = owner()?
+    if HostSys.descriptor(wide("D:P(A;;GA;;;$me)").view_of(), 1u32, mut made, mut size) == 0i32 { fail failed("security") }
+    made
+}
+
+fn rules(descriptor: u64, inherit: bool) -> [u64; 3] { [24u64, descriptor, if inherit { 1u64 } else { 0u64 }] }
+
+fn listen(name: str, security: u64, first: bool) -> u64 needs { HostSys } fails { std.sys.IoError } {
+    let mode = DUPLEX | OVERLAPPED | (if first { FIRST_ONLY } else { 0u32 })
+    let pipe = HostSys.create_named_pipe(wide(name).view_of(), mode, MESSAGES | LOCAL_ONLY, UNLIMITED, 65536u32, 65536u32, 0u32, rules(security, false))
+    if pipe == INVALID { fail failed(name) }
+    pipe
+}
+
+fn accept(pipe: u64, slot: Slot) -> bool needs { HostSys } fails { std.sys.IoError } {
+    slot.arm()
+    if HostSys.connect_named_pipe(pipe, slot.at) != 0i32 { return false }
+    let code = HostSys.last_error()
+    if code == PENDING { return false }
+    if code == ALREADY_CONNECTED || code == ERROR_CLOSING { return true }
+    fail std.sys.win_error_to_io(code, "connect")
+}
+
+priv fn channel(name: str, security: u64, mode: u32, access: u32) -> (u64, u64) needs { HostSys } fails { std.sys.IoError } {
+    let ours = HostSys.create_named_pipe(wide(name).view_of(), mode | OVERLAPPED | FIRST_ONLY, LOCAL_ONLY, 1u32, 65536u32, 65536u32, 0u32, rules(security, false))
+    if ours == INVALID { fail failed("channel") }
+    let theirs = HostSys.create_file(wide(name).view_of(), access, 0u32, rules(security, true), OPEN_EXISTING, 0u32, 0u64)
+    if theirs == INVALID {
+        let e = failed("channel")
+        shut(ours)
+        fail e
+    }
+    (ours, theirs)
+}
+
+fn Child.start(line: str, security: u64) -> Child needs { HostSys } fails { std.sys.IoError } {
+    let me = HostSys.this_id()
+    let (input, child_in) = channel("\\\\.\\pipe\\blooder_in_$me", security, OUTBOUND, GENERIC_READ)?
+    defer shut(child_in)
+    errdefer shut(input)
+    let (output, child_out) = channel("\\\\.\\pipe\\blooder_out_$me", security, INBOUND, GENERIC_WRITE)?
+    defer shut(child_out)
+    errdefer shut(output)
+    let quiet = HostSys.create_file(wide("NUL").view_of(), GENERIC_WRITE, SHARE_ALL, rules(0u64, true), OPEN_EXISTING, 0u32, 0u64)
+    defer shut(quiet)
+    let startup = Vec.filled<u64>(STARTUP_BYTES / 8u64, 0u64)
+    startup[0] = STARTUP_BYTES
+    startup[7] = USE_HANDLES << 32u64
+    startup[10] = child_in
+    startup[11] = child_out
+    startup[12] = quiet
+    let info = Vec.filled<u64>(3u64, 0u64)
+    let text = wide(line)
+    let size = text.len()
+    if HostSys.create_process(0u64, mut text.slice_mut(0u64, size), 0u64, 0u64, 1i32, NO_WINDOW, 0u64, 0u64, mut startup.slice_mut(0u64, STARTUP_BYTES / 8u64), mut info.slice_mut(0u64, 3u64)) == 0i32 { fail failed(line) }
+    shut(info[1])
+    Child { process: info[0], input, output }
+}
+
+fn Child.finish(move c: Child, wait_ms: u32) -> u32 needs { HostSys } {
+    let Child { process, input, output } = move c
+    shut(input)
+    if HostSys.wait_for(process, wait_ms) != 0u32 {
+        let _ = HostSys.terminate(process, 1u32)
+        let _ = HostSys.wait_for(process, wait_ms)
+    }
+    shut(output)
+    let code = 1u32
+    let _ = HostSys.exit_code(process, mut code)
+    shut(process)
+    code
+}
+
+pub fn program() -> str needs { HostSys } fails { std.sys.IoError } {
+    let name = Vec.filled<u16>(MAX_NAME, 0u16)
+    let size = HostSys.module_name(0u64, mut name.slice_mut(0u64, MAX_NAME), MAX_NAME.to_u32())
+    if size == 0u32 { fail failed("program") }
+    match try std.sys.utf16_slice_to_utf8(name.view_of()[0..size.to_u64()]) {
+        .Ok(path) => path
+        .Err(_) => fail std.sys.io(.Invalid, "program")
+    }
+}
+
+pub fn launch(line: str) needs { HostSys } fails { std.sys.IoError } {
+    let startup = Vec.filled<u64>(STARTUP_BYTES / 8u64, 0u64)
+    startup[0] = STARTUP_BYTES
+    let info = Vec.filled<u64>(3u64, 0u64)
+    let text = wide(line)
+    let size = text.len()
+    if HostSys.create_process(0u64, mut text.slice_mut(0u64, size), 0u64, 0u64, 0i32, NO_WINDOW | NEW_GROUP, 0u64, 0u64, mut startup.slice_mut(0u64, STARTUP_BYTES / 8u64), mut info.slice_mut(0u64, 3u64)) == 0i32 { fail failed(line) }
+    shut(info[1])
+    shut(info[0])
+}

@@ -10,6 +10,7 @@ const STDOUT: i32 = 1i32
 const NO_WAIT: i32 = 16448i32
 const SHUT_WRITE: i32 = 1i32
 const AGAIN: i32 = 11i32
+const HANG_UP: u32 = 16u32
 const INTERRUPTED: i32 = 4i32
 const CHANNEL: std.sys.Token = std.sys.Token { raw: 0u64 }
 
@@ -20,6 +21,7 @@ extern service SocketSys {
     fn recv(fd: i32, @ptr mut buf: [u8], len: u64, flags: i32) -> i64 fails { std.os.Errno } = "recv"
     fn send(fd: i32, @ptr buf: [u8], len: u64, flags: i32) -> i64 fails { std.os.Errno } = "send"
     fn shutdown(fd: i32, how: i32) -> i32 fails { std.os.Errno } = "shutdown"
+    fn poll(@ptr mut watched: [u32], count: u64, timeout_ms: i32) -> i32 fails { std.os.Errno } = "poll"
     fn close(fd: i32) -> i32 fails { std.os.Errno } = "close"
 }
 
@@ -44,6 +46,13 @@ priv fn connect() -> Option<i32> needs { std.os.Libc } {
 }
 
 priv fn hang_up(fd: i32) needs { SocketSys } { let _ = try SocketSys.close(fd) }
+
+priv fn hung_up(fd: i32) -> bool needs { SocketSys } {
+    let watched = Vec.filled<u32>(2u64, 0u32)
+    watched[0] = fd.to_u32()
+    let _: Option<i32> = try SocketSys.poll(mut watched.slice_mut(0u64, 2u64), 1u64, 0i32)
+    (watched[1] >> 16u32) & HANG_UP != 0u32
+}
 
 fn wait_engine() -> bool needs { std.os.Libc, SocketSys, std.sys.Clock } {
     for _ in 0..TRIES {
@@ -124,7 +133,10 @@ priv fn Agent.serve(mut a: Agent, i: u64) needs { SocketSys } {
     a.push(i)
     match a.pull(i) {
         .Some(n) => a.links[i].lane.send(a.chunk.view_of()[0..n], mut a.out)
-        .Over => { a.links[i].lane.local_done = true; bridge.write(mut a.out, .End, a.links[i].lane.id, 0u64) }
+        .Over => {
+            a.links[i].lane.local_done = true
+            if hung_up(a.links[i].fd) { a.links[i].over = true } else { bridge.write(mut a.out, .End, a.links[i].lane.id, 0u64) }
+        }
         .Later => ()
     }
     if a.links[i].lane.local_done && a.links[i].shut { a.links[i].over = true }

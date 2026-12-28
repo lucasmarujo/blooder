@@ -1,0 +1,187 @@
+namespace engine
+
+const MAX_HEAD: u64 = 65536u64
+const MAX_CREATE: u64 = 4194304u64
+const CREATE_PATH: str = "/containers/create"
+const QUOTE: u8 = 34u8
+const ESCAPE: u8 = 92u8
+const COLON: u8 = 58u8
+const SLASH: u8 = 47u8
+
+@derive(Copy, Eq, Show) enum Phase { Head, Create(u64), Body(u64), ChunkSize, ChunkBody(u64), Trailer, Raw }
+
+struct Requests { phase: Phase = Phase.Head, held: Vec<u8> = [] }
+
+priv fn letter(c: u8) -> bool { (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) }
+
+priv fn lower(c: u8) -> u8 { if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c } }
+
+priv fn is_drive(t: [u8]) -> bool { t.len() >= 3u64 && letter(t[0]) && t[1] == COLON && (t[2] == ESCAPE || t[2] == SLASH) }
+
+fn linux_path(t: [u8]) -> Vec<u8> {
+    if !is_drive(t) { return t.to_vec() }
+    let out = std.bytes.of_str("/mnt/").view_of().to_vec()
+    out.push(lower(t[0]))
+    let i = 2u64
+    let source = true
+    while i < t.len() {
+        if source && t[i] == COLON { source = false }
+        if source && t[i] == ESCAPE && i + 1u64 < t.len() && t[i + 1u64] == ESCAPE {
+            out.push(SLASH)
+            i += 2u64
+            continue
+        }
+        out.push(t[i])
+        i += 1u64
+    }
+    out
+}
+
+priv fn string_end(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len() && b[i] != QUOTE { i += if b[i] == ESCAPE { 2u64 } else { 1u64 } }
+    std.num.min(i, b.len())
+}
+
+priv fn is_key(b: [u8], after: u64) -> bool {
+    for i in after..b.len() { if b[i] > 32u8 { return b[i] == COLON } }
+    false
+}
+
+fn linux_body(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(b.len() + 64u64)
+    let holds_path = false
+    let i = 0u64
+    while i < b.len() {
+        out.push(b[i])
+        i += 1u64
+        if b[i - 1u64] != QUOTE { continue }
+        let end = string_end(b, i)
+        let text = b[i..end]
+        if is_key(b, end + 1u64) { holds_path = text == b"Binds" || text == b"Source" }
+        for c in if holds_path { linux_path(text) } else { text.to_vec() } { out.push(c) }
+        i = end
+        if i < b.len() {
+            out.push(QUOTE)
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn field(head: str, name: str) -> str {
+    for line in std.text.split(head, "\r\n") {
+        if line.lower().starts_with(name) { return line.lower().replace(name, "").trim() }
+    }
+    ""
+}
+
+priv fn after_head(head: str) -> Phase {
+    if field(head, "upgrade:") != "" { return .Raw }
+    if field(head, "transfer-encoding:").contains("chunked") { return .ChunkSize }
+    let length = field(head, "content-length:")
+    if length == "" { return .Head }
+    let parsed: Option<u64> = try std.num.parse_u64(length)
+    let size = match parsed {
+        .Some(n) => n
+        .None => return .Raw
+    }
+    if size == 0u64 { return .Head }
+    let first = std.text.split(head, "\r\n")[0].clone()
+    if first.starts_with("POST ") && first.contains(CREATE_PATH) && size <= MAX_CREATE { .Create(size) } else { .Body(size) }
+}
+
+priv fn put(mut out: std.bytes.Bytes, head: str, body: Vec<u8>) {
+    for line in std.text.split(head.trim(), "\r\n") {
+        out.push_bytes(std.bytes.of_str(if line.lower().starts_with("content-length:") { "Content-Length: ${body.len()}" } else { line.clone() }).view_of())
+        out.push_bytes(b"\r\n")
+    }
+    out.push_bytes(b"\r\n")
+    out.push_bytes(body.view_of())
+}
+
+priv fn head_size(b: [u8]) -> Option<u64> {
+    for i in 3u64..b.len() { if b[i] == 10u8 && b[i - 1u64] == 13u8 && b[i - 2u64] == 10u8 && b[i - 3u64] == 13u8 { return .Some(i + 1u64) } }
+    .None
+}
+
+priv fn line_size(b: [u8]) -> Option<u64> {
+    for i in 0u64..b.len() { if b[i] == 10u8 { return .Some(i + 1u64) } }
+    .None
+}
+
+priv fn chunk_size(line: [u8]) -> Option<u64> {
+    let total = 0u64
+    let digits = 0u64
+    for c in line {
+        let d = if c >= 48u8 && c <= 57u8 { c - 48u8 } else if lower(c) >= 97u8 && lower(c) <= 102u8 { lower(c) - 87u8 } else { break }
+        if digits == 15u64 { return .None }
+        total = total * 16u64 + d.to_u64()
+        digits += 1u64
+    }
+    if digits == 0u64 { .None } else { .Some(total) }
+}
+
+fn Requests.feed(mut r: Requests, bytes: [u8], mut out: std.bytes.Bytes) {
+    if r.phase is .Raw { out.push_bytes(bytes); return }
+    for b in bytes { r.held.push(b) }
+    let at = 0u64
+    loop {
+        let left = r.held.len() - at
+        if left == 0u64 { break }
+        let rest = r.held.view_of()[at..r.held.len()]
+        match r.phase {
+            .Raw => { out.push_bytes(rest); at += left }
+            .Head => match head_size(rest) {
+                .None => { if left <= MAX_HEAD { break }; r.phase = .Raw }
+                .Some(n) => {
+                    let head = std.text.from_utf8_lossy(rest[0..n])
+                    let next = after_head(head)
+                    if next is .Create(size) {
+                        if left < n + size { break }
+                        put(mut out, head, linux_body(rest[n..n + size]))
+                        at += n + size
+                    } else {
+                        out.push_bytes(rest[0..n])
+                        at += n
+                        r.phase = next
+                    }
+                }
+            }
+            .Create(_) => r.phase = .Raw
+            .Body(size) => {
+                let n = std.num.min(size, left)
+                out.push_bytes(rest[0..n])
+                at += n
+                r.phase = if n == size { Phase.Head } else { Phase.Body(size - n) }
+            }
+            .ChunkSize => match line_size(rest) {
+                .None => { if left <= MAX_HEAD { break }; r.phase = .Raw }
+                .Some(n) => {
+                    let size = chunk_size(rest[0..n])
+                    out.push_bytes(rest[0..n])
+                    at += n
+                    r.phase = match size {
+                        .None => Phase.Raw
+                        .Some(total) => if total == 0u64 { Phase.Trailer } else { Phase.ChunkBody(total + 2u64) }
+                    }
+                }
+            }
+            .ChunkBody(size) => {
+                let n = std.num.min(size, left)
+                out.push_bytes(rest[0..n])
+                at += n
+                r.phase = if n == size { Phase.ChunkSize } else { Phase.ChunkBody(size - n) }
+            }
+            .Trailer => match line_size(rest) {
+                .None => { if left <= MAX_HEAD { break }; r.phase = .Raw }
+                .Some(n) => {
+                    out.push_bytes(rest[0..n])
+                    at += n
+                    if n <= 2u64 { r.phase = .Head }
+                }
+            }
+        }
+    }
+    r.held = r.held.view_of()[at..r.held.len()].to_vec()
+}

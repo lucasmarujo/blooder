@@ -1,0 +1,39 @@
+Package {
+    name: "engine"
+    version: "0.0.1"
+    caps: []
+    deps: [Dep { name: "bridge" }]
+    ffi: Ffi {
+        symbols: [
+            "CreateNamedPipeW",
+            "ConnectNamedPipe",
+            "CreateFileW",
+            "ReadFile",
+            "WriteFile",
+            "CancelIoEx",
+            "CloseHandle",
+            "CreateIoCompletionPort",
+            "GetQueuedCompletionStatus",
+            "GetProcessHeap",
+            "HeapAlloc",
+            "HeapFree",
+            "RtlMoveMemory",
+            "memcpy",
+            "lstrlenW",
+            "CreateProcessW",
+            "GetModuleFileNameW",
+            "WaitForSingleObject",
+            "GetExitCodeProcess",
+            "TerminateProcess",
+            "GetCurrentProcess",
+            "GetCurrentProcessId",
+            "LocalFree",
+            "GetLastError",
+            "OpenProcessToken",
+            "GetTokenInformation",
+            "ConvertSidToStringSidW",
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+        ]
+        windows: Link { libs: ["advapi32"] }
+    }
+}
