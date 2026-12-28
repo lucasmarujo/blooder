@@ -2,7 +2,11 @@ namespace app
 
 const PREFS_FILE: str = "ajustes.json"
 
-@derive(std.Json, Copy, Eq, Show) pub struct Prefs { @std.Json(default: true) claro: bool }
+@derive(std.Json, Copy, Eq, Show) pub struct Prefs {
+    @std.Json(default: true) claro: bool
+    @std.Json(default: true) motor: bool
+    @std.Json(default: true) com_windows: bool
+}
 
 priv fn under(base: str, folder: str) -> str { if base == "" { "" } else { std.path.join(base, folder) } }
 
@@ -18,7 +22,7 @@ fn prefs_folder() -> str needs { std.sys.Env } {
 }
 
 fn load_prefs(folder: str) -> Prefs needs { std.sys.Fs } {
-    let none = Prefs { claro: false }
+    let none = Prefs { claro: false, motor: false, com_windows: false }
     if folder == "" { return none }
     let text = std.sys.Fs.read_text(std.path.join(folder, PREFS_FILE)) ?? ""
     std.json.decode<Prefs>(text) ?? none

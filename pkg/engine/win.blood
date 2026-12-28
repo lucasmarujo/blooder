@@ -13,6 +13,8 @@ const GENERIC_READ: u32 = 0x8000_0000u32
 const GENERIC_WRITE: u32 = 0x4000_0000u32
 const SHARE_ALL: u32 = 3u32
 const OPEN_EXISTING: u32 = 3u32
+const CREATE_ALWAYS: u32 = 2u32
+const WAIT_SLICE_MS: u32 = 100u32
 const NO_WINDOW: u32 = 0x0800_0000u32
 const NEW_GROUP: u32 = 0x0000_0200u32
 const MAX_NAME: u64 = 32768u64
@@ -33,7 +35,7 @@ const WAIT_TIMEOUT: u32 = 258u32
 const TOKEN_WORDS: u64 = 32u64
 
 @target(os: "windows")
-pub extern service HostSys {
+pub shareable extern service HostSys {
     fn create_named_pipe(@ptr name: [u16], mode: u32, kind: u32, most: u32, out_size: u32, in_size: u32, wait: u32, @ptr security: [u64]) -> u64 = "CreateNamedPipeW"
     fn connect_named_pipe(pipe: u64, op: u64) -> i32 = "ConnectNamedPipe"
     fn create_file(@ptr name: [u16], access: u32, share: u32, @ptr security: [u64], how: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
@@ -186,6 +188,19 @@ priv fn channel(name: str, security: u64, mode: u32, access: u32) -> (u64, u64) 
     (ours, theirs)
 }
 
+priv fn spawn(line: str, handles: [u64; 3]) -> u64 needs { HostSys } fails { std.sys.IoError } {
+    let startup = Vec.filled<u64>(STARTUP_BYTES / 8u64, 0u64)
+    startup[0] = STARTUP_BYTES
+    startup[7] = USE_HANDLES << 32u64
+    for i in 0u64..3u64 { startup[10u64 + i] = handles[i] }
+    let info = Vec.filled<u64>(3u64, 0u64)
+    let text = wide(line)
+    let size = text.len()
+    if HostSys.create_process(0u64, mut text.slice_mut(0u64, size), 0u64, 0u64, 1i32, NO_WINDOW, 0u64, 0u64, mut startup.slice_mut(0u64, STARTUP_BYTES / 8u64), mut info.slice_mut(0u64, 3u64)) == 0i32 { fail failed(line) }
+    shut(info[1])
+    info[0]
+}
+
 fn Child.start(line: str, security: u64) -> Child needs { HostSys } fails { std.sys.IoError } {
     let me = HostSys.this_id()
     let (input, child_in) = channel("\\\\.\\pipe\\blooder_in_$me", security, OUTBOUND, GENERIC_READ)?
@@ -196,18 +211,8 @@ fn Child.start(line: str, security: u64) -> Child needs { HostSys } fails { std.
     errdefer shut(output)
     let quiet = HostSys.create_file(wide("NUL").view_of(), GENERIC_WRITE, SHARE_ALL, rules(0u64, true), OPEN_EXISTING, 0u32, 0u64)
     defer shut(quiet)
-    let startup = Vec.filled<u64>(STARTUP_BYTES / 8u64, 0u64)
-    startup[0] = STARTUP_BYTES
-    startup[7] = USE_HANDLES << 32u64
-    startup[10] = child_in
-    startup[11] = child_out
-    startup[12] = quiet
-    let info = Vec.filled<u64>(3u64, 0u64)
-    let text = wide(line)
-    let size = text.len()
-    if HostSys.create_process(0u64, mut text.slice_mut(0u64, size), 0u64, 0u64, 1i32, NO_WINDOW, 0u64, 0u64, mut startup.slice_mut(0u64, STARTUP_BYTES / 8u64), mut info.slice_mut(0u64, 3u64)) == 0i32 { fail failed(line) }
-    shut(info[1])
-    Child { process: info[0], input, output }
+    let process = spawn(line, [child_in, child_out, quiet])?
+    Child { process, input, output }
 }
 
 fn Child.finish(c: Child, wait_ms: u32) -> u32 needs { HostSys } {
@@ -255,4 +260,19 @@ pub fn ask_stop() -> bool needs { HostSys } {
     if handle == INVALID { return false }
     shut(handle)
     true
+}
+
+pub fn run_free(line: str, log: str, quit: std.sync.Atomic<u32>) -> Option<u32> needs { HostSys } fails { std.sys.IoError } {
+    let shared = rules(0u64, true)
+    let out = HostSys.create_file(wide(log).view_of(), GENERIC_WRITE, SHARE_ALL, shared, CREATE_ALWAYS, 0u32, 0u64)
+    if out == INVALID { fail failed(log) }
+    defer shut(out)
+    let nothing = HostSys.create_file(wide("NUL").view_of(), GENERIC_READ, SHARE_ALL, shared, OPEN_EXISTING, 0u32, 0u64)
+    defer shut(nothing)
+    let process = spawn(line, [nothing, out, out])?
+    defer shut(process)
+    while HostSys.wait_for(process, WAIT_SLICE_MS) != 0u32 { if quit.load(.Acquire) != 0u32 { return .None } }
+    let code = 1u32
+    let _ = HostSys.exit_code(process, mut code)
+    .Some(code)
 }

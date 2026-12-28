@@ -86,7 +86,16 @@ pub enum Msg {
     FocusSearch
     Scroll { dy: f32, view_h: f32 }
     ToggleTheme
+    UseOwn(bool)
+    Power(bool)
+    Powered { on: bool, error: str }
+    Limit(engine.Config)
+    Autostart(bool)
+    Autostarted { on: bool, error: str }
+    Noted(str)
 }
+
+@derive(Copy, Eq, Show) pub enum Power { Idle, Starting, Stopping }
 
 pub struct Pending { id: str, done: bool = false }
 
@@ -126,6 +135,11 @@ pub struct State {
     filter: Filter = .All
     query: str = ""
     dark: bool = true
+    can_own: bool = false
+    own: bool = false
+    power: Power = Power.Idle
+    limits: engine.Config
+    autostart: bool = false
     logo: ui.ImageId = ui.ImageId.none()
 }
 
@@ -140,7 +154,7 @@ pub fn status_label(s: docker_api.Status) -> str {
 }
 
 pub fn State.new(move projects: Vec<Project>, move containers: Vec<Container>) -> State {
-    let s = State { containers: move containers, projects: move projects }
+    let s = State { containers: move containers, projects: move projects, limits: engine.Config.standard() }
     s.rebuild()
     s
 }
@@ -394,10 +408,10 @@ priv fn State.finish(mut s: State, id: str, error: str) {
     for i in 0..s.pending.len() { if s.pending[i].id == id { s.pending[i].done = true } }
 }
 
-priv fn State.lose(mut s: State, move reason: str) {
+fn State.lose(mut s: State, move reason: str) {
     s.link = .Offline { reason: move reason }
     s.pending.clear()
-    s.outbox.clear()
+    s.outbox = [o.clone() for o in s.outbox if o.stands_alone()]
     s.history.clear()
     s.confirm_remove = false
     s.alert = ""
@@ -443,7 +457,17 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.view_h = view_h
             s.scroll = s.clamped(s.clamped(s.scroll, view_h) + dy, view_h)
         }
-        .ToggleTheme => { s.dark = !s.dark; s.theme_shell(); s.outbox.push(.Save(Prefs { claro: !s.dark })) }
+        .ToggleTheme => { s.dark = !s.dark; s.theme_shell(); s.outbox.push(.Save(s.prefs())) }
+        .UseOwn(own) => s.use_own(own)
+        .Power(on) => s.switch_power(on)
+        .Powered { on, error } => {
+            s.power = .Idle
+            if error != "" { s.alert = move error } else if !on { s.lose("O motor do Blooder está desligado.") }
+        }
+        .Limit(c) => { s.limits = c; s.outbox.push(.Limits(c)) }
+        .Autostart(on) => s.outbox.push(.Autostart(on))
+        .Autostarted { on, error } => if error != "" { s.alert = move error } else { s.autostart = on; s.outbox.push(.Save(s.prefs())) }
+        .Noted(text) => { s.alert = ""; s.note = move text }
         .Loaded(list) => s.load(move list)
         .Measured(readings) => s.measure(readings)
         .Lost(reason) => s.lose(move reason)

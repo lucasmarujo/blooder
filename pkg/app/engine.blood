@@ -33,9 +33,17 @@ pub enum Order {
     Prune(docker_api.Prune)
     Compose { project: docker_api.Compose, action: docker_api.ComposeAction }
     Save(Prefs)
+    Engine(bool)
+    Power(bool)
+    Limits(engine.Config)
+    Autostart(bool)
 }
 
-fn Order.is_slow(o: Order) -> bool { o is .Pull(_) || o is .Disk || o is .Prune(_) || o is .Compose { .. } }
+fn Order.is_slow(o: Order) -> bool { o is .Pull(_) || o is .Disk || o is .Prune(_) || o is .Compose { .. } || o is .Power(_) }
+
+pub struct Tools { cli: str = "", home: str = "", app: str = "" }
+
+fn Order.stands_alone(o: Order) -> bool { o is .Save(_) || o is .Engine(_) || o is .Power(_) || o is .Limits(_) || o is .Autostart(_) }
 
 struct Hub {
     inbox: std.sync.Channel<Msg>
@@ -47,10 +55,13 @@ struct Hub {
     host: std.sync.Atomic<u64>
     quit: std.sync.Atomic<u32>
     refresh: std.sync.Atomic<u32>
+    own: std.sync.Atomic<u32>
+    busy: std.sync.Atomic<u32>
     prefs: str
+    tools: Tools
 }
 
-fn Hub.new(move prefs: str) -> Hub {
+fn Hub.new(move prefs: str, move tools: Tools, own: bool) -> Hub {
     Hub {
         inbox: std.sync.Channel.new<Msg>(INBOX)
         orders: std.sync.Channel.new<Order>(ORDERS)
@@ -61,7 +72,10 @@ fn Hub.new(move prefs: str) -> Hub {
         host: std.sync.Atomic.new<u64>(0u64)
         quit: std.sync.Atomic.new<u32>(0u32)
         refresh: std.sync.Atomic.new<u32>(0u32)
+        own: std.sync.Atomic.new<u32>(if own { 1u32 } else { 0u32 })
+        busy: std.sync.Atomic.new<u32>(0u32)
         prefs: move prefs
+        tools: move tools
     }
 }
 
@@ -75,7 +89,7 @@ fn Hub.stop(h: Hub) {
 }
 
 fn Hub.release(move h: Hub) {
-    let Hub { inbox, orders, slow, logs, shell, watched, host: _, quit: _, refresh: _, prefs: _ } = move h
+    let Hub { inbox, orders, slow, logs, shell, watched, host: _, quit: _, refresh: _, own: _, busy: _, prefs: _, tools: _ } = move h
     inbox.release()
     orders.release()
     slow.release()
@@ -88,6 +102,18 @@ fn Hub.tell(h: Hub, move msg: Msg) needs { WakeSys } {
     let _ = h.inbox.send(move msg)
     let host = h.host.load(.Acquire)
     if host != 0u64 { let _ = WakeSys.post_event(host, WAKE_EVENT, 0u64, 0i64, 0i64) }
+}
+
+fn Hub.uses_own(h: Hub) -> bool { h.own.load(.Acquire) != 0u32 }
+
+priv fn Hub.locate(h: Hub, look: docker_api.Lookup) -> transport.Endpoint needs { std.sys.Fs } fails { docker_api.ApiError } {
+    if h.uses_own() { return .Pipe { path: engine.PIPE } }
+    docker_api.locate(look)?
+}
+
+fn Hub.nap(h: Hub, ms: u64) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * NANOS_PER_MS
+    while !h.stopping() && h.refresh.swap(0u32, .AcqRel) == 0u32 && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(SLICE_MS.to_i64())) }
 }
 
 fn Hub.rest(h: Hub, ms: u64) needs { std.sys.Clock } {
@@ -105,11 +131,12 @@ priv fn follow(h: Hub, at: transport.Endpoint, mut retry_ms: u64) needs { docker
     let events = docker_api.open_events(at, h.quit)?
     defer events.close()
     let dirty = false
+    let own = h.uses_own()
     let heard = std.bytes.Bytes.new()
     h.tell(.Loaded(docker_api.list(at, h.quit)?))
     retry_ms = FIRST_RETRY_MS
     let listed = std.sys.Clock.now()
-    while !h.stopping() {
+    while !h.stopping() && h.uses_own() == own {
         heard.clear()
         let tick = events.next(mut heard, SLICE_MS.to_i64())?
         if tick is .Ended { return }
@@ -123,7 +150,7 @@ priv fn follow(h: Hub, at: transport.Endpoint, mut retry_ms: u64) needs { docker
 }
 
 priv fn connect(h: Hub, look: docker_api.Lookup, mut retry_ms: u64) needs { docker_api.Io, std.sys.Fs, WakeSys } fails { docker_api.ApiError } {
-    follow(h, docker_api.locate(look)?, mut retry_ms)?
+    follow(h, h.locate(look)?, mut retry_ms)?
 }
 
 fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
@@ -135,8 +162,9 @@ fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, 
         }
         if h.stopping() { return }
         h.tell(.Lost(reason))
-        h.rest(retry_ms)
-        retry_ms = next_retry(retry_ms)
+        let own = h.uses_own()
+        h.nap(retry_ms)
+        retry_ms = if own == h.uses_own() { next_retry(retry_ms) } else { FIRST_RETRY_MS }
     }
 }
 
@@ -172,12 +200,34 @@ priv fn pull(h: Hub, at: transport.Endpoint, image: str) needs { docker_api.Io, 
     h.tell(.Pulled(p.error.clone()))
 }
 
-priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.Io, std.sys.Fs, std.sys.Process, WakeSys } fails { docker_api.ApiError } {
+priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.Io, engine.HostSys, std.sys.Fs, std.sys.Process, WakeSys } fails { docker_api.ApiError } {
     if order is .Save(prefs) {
         if !save_prefs(h.prefs, prefs) { h.tell(.Failed("Não consegui guardar o ajuste.")) }
         return
     }
-    let at = docker_api.locate(look)?
+    match order {
+        .Engine(own) => {
+            h.own.store(if own { 1u32 } else { 0u32 }, .Release)
+            h.refresh.store(1u32, .Release)
+            return
+        }
+        .Power(on) => {
+            let error = switch_engine(h.tools, on, h.quit)
+            h.refresh.store(1u32, .Release)
+            h.tell(.Powered { on, error })
+            return
+        }
+        .Limits(c) => {
+            h.tell(if engine.save_config(h.tools.home, c) { .Noted("Guardado. Vale quando o motor ligar de novo.") } else { .Failed("Não consegui guardar o ajuste.") })
+            return
+        }
+        .Autostart(on) => {
+            h.tell(.Autostarted { on, error: set_autostart(h.tools, on) })
+            return
+        }
+        _ => ()
+    }
+    let at = h.locate(look)?
     match order {
         .Act { id, action } => {
             docker_api.act(at, id, action, h.quit)?
@@ -199,22 +249,25 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
         .Disk => h.tell(.Disked(.Some(docker_api.disk(at, h.quit)?)))
         .Prune(what) => h.tell(.Freed(docker_api.prune(at, what, h.quit)?))
         .Compose { project, action } => {
-            docker_api.compose(project, action)?
+            docker_api.compose(project, action, if h.uses_own() { engine.endpoint() } else { "" })?
             h.refresh.store(1u32, .Release)
             h.tell(.Composed { name: project.name.clone(), error: "" })
         }
-        .Save(_) => ()
+        .Save(_) | .Engine(_) | .Power(_) | .Limits(_) | .Autostart(_) => ()
     }
 }
 
-fn run_orders(h: Hub, look: docker_api.Lookup, slow: bool) needs { docker_api.Io, std.sys.Fs, std.sys.Process, WakeSys } {
+fn run_orders(h: Hub, look: docker_api.Lookup, slow: bool) needs { docker_api.Io, engine.HostSys, std.sys.Fs, std.sys.Process, WakeSys } {
     loop {
         let next = if slow { try { h.slow.recv()? } } else { try { h.orders.recv()? } }
         let order = match move next {
             .Ok(o) => o
             .Err(_) => return
         }
-        if (try obey(h, look, order)) is .Err(e) {
+        if slow { h.busy.store(1u32, .Release) }
+        let done = try obey(h, look, order)
+        if slow { h.busy.store(0u32, .Release) }
+        if done is .Err(e) {
             match order {
                 .Act { id, .. } => {
                     h.refresh.store(1u32, .Release)
@@ -230,7 +283,7 @@ fn run_orders(h: Hub, look: docker_api.Lookup, slow: bool) needs { docker_api.Io
 }
 
 priv fn follow_logs(h: Hub, look: docker_api.Lookup, id: str, round: u64) needs { docker_api.Io, std.sys.Fs, WakeSys } fails { docker_api.ApiError } {
-    let stream = docker_api.open_logs(docker_api.locate(look)?, id, LOG_TAIL, h.quit)?
+    let stream = docker_api.open_logs(h.locate(look)?, id, LOG_TAIL, h.quit)?
     defer stream.close()
     let reader = docker_api.LogReader.new(stream.framed)
     let heard = std.bytes.Bytes.new()
@@ -286,7 +339,7 @@ priv fn talk(h: Hub, at: transport.Endpoint, exec: str, id: str, round: u64, mut
 }
 
 priv fn follow_shell(h: Hub, look: docker_api.Lookup, id: str, round: u64) needs { docker_api.Io, std.sys.Fs, WakeSys } fails { docker_api.ApiError } {
-    let at = docker_api.locate(look)?
+    let at = h.locate(look)?
     let exec = docker_api.create_shell(at, id, h.quit)?
     let stream = docker_api.open_shell(at, exec, h.quit)?
     let done = try talk(h, at, exec, id, round, mut stream)
@@ -309,7 +362,7 @@ fn run_shell(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs,
 
 priv fn measure(h: Hub, look: docker_api.Lookup, ids: Vec<str>, before: Map<str, docker_api.Usage>, mut now: Map<str, docker_api.Usage>) -> Vec<Reading> needs { docker_api.Io, std.sys.Fs } {
     let out: Vec<Reading> = []
-    let at = match try docker_api.locate(look) {
+    let at = match try h.locate(look) {
         .Ok(found) => found
         .Err(_) => return out
     }

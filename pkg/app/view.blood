@@ -366,6 +366,25 @@ fn alert(mut v: ui.View<Msg>, text: str, ink: ui.Color, w: f32, p: Palette) {
     }
 }
 
+fn power_button(mut v: ui.View<Msg>, s: State, p: Palette) {
+    match s.power {
+        .Starting => label(mut v, "wait", "Ligando…", 13.0, ui.FACE_REGULAR, p.muted)
+        .Stopping => label(mut v, "wait", "Desligando…", 13.0, ui.FACE_REGULAR, p.muted)
+        .Idle => if s.link is .Online { text_button(mut v, "off", "Desligar motor", p.raised, p.text, .Hug, .Power(false)) } else { text_button(mut v, "on", "Ligar motor", p.raised, p.ok, .Hug, .Power(true)) }
+    }
+}
+
+fn own_offline(mut v: ui.View<Msg>, s: State, reason: str, p: Palette) {
+    let (title, detail): (str, str) = if s.power is .Starting { ("Ligando o motor…", "Na primeira vez ele baixa 83 MB. Depois leva uns 3 segundos.") } else if !s.own { ("Não consegui falar com o Docker", "${reason} Vou continuar tentando.") } else if s.alert != "" { ("O motor não ligou", s.alert.clone()) } else { ("O motor está desligado", "Seus containers e dados continuam guardados.") }
+    v.col("own-notice", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "title", title, 16.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "detail", detail, 13.0, ui.FACE_REGULAR, p.muted)
+        if s.own {
+            if s.power is .Idle { power_button(mut v, s, p) }
+        } else { text_button(mut v, "own", "Usar o motor do Blooder", p.raised, p.text, .Hug, .UseOwn(true)) }
+    }
+}
+
 fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
     match s.link {
         .Connecting => {
@@ -373,7 +392,7 @@ fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
             true
         }
         .Offline { reason } => {
-            notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p)
+            if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p) }
             true
         }
         _ => false
@@ -541,7 +560,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     if open is .Some(at) && !(s.tab is .Summary) { container_page(mut v, at, s, w, p) } else { containers(mut v, s, w, p) }
                 }
                 .Disk => disk_page(mut v, s, w, p)
-                .Settings => settings_page(mut v, s, p)
+                .Settings => settings_page(mut v, s, w, p)
                 _ => things_page(mut v, s, w, p)
             }
         }

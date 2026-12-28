@@ -1,0 +1,83 @@
+namespace app
+
+priv fn ours() -> State {
+    let s = live()
+    s.outbox.clear()
+    s.adopt(Prefs { claro: true, motor: true, com_windows: true }, true, engine.Config.standard())
+    s
+}
+
+test "our engine starts with the app, and only when it was chosen and exists" {
+    let s = ours()
+    assert s.own && !s.dark && s.autostart && s.power is .Starting && s.outbox[0] is .Power(true)
+    let other = live()
+    other.outbox.clear()
+    other.adopt(Prefs { claro: false, motor: true, com_windows: false }, false, engine.Config.standard())
+    assert !other.own && other.outbox.len() == 0u64
+}
+
+test "changing engines forgets the old list and saves the choice" {
+    let s = live()
+    s.can_own = true
+    s.outbox.clear()
+    send(mut s, .UseOwn(true))
+    assert s.containers.len() == 0u64 && s.link is .Connecting && s.power is .Starting
+    assert s.outbox[0] is .Engine(true) && s.outbox[1] is .Save(p) && p.motor
+    send(mut s, .UseOwn(false))
+    assert s.own
+    send(mut s, .Powered { on: true, error: "" })
+    send(mut s, .UseOwn(false))
+    assert !s.own && s.power is .Idle
+}
+
+test "power is asked once, and a failure is told" {
+    let s = ours()
+    send(mut s, .Power(false))
+    assert s.outbox.len() == 1u64
+    send(mut s, .Powered { on: true, error: "Falta o WSL" })
+    assert s.alert == "Falta o WSL" && s.power is .Idle
+    send(mut s, .Power(false))
+    send(mut s, .Powered { on: false, error: "" })
+    assert s.link is .Offline { .. }
+}
+
+test "limits and login are saved, and login only counts when Windows accepts it" {
+    let s = ours()
+    s.outbox.clear()
+    send(mut s, .Limit(engine.Config { dormir_min: .Some(30u64), memoria_gb: 4u64, cpus: 2u64 }))
+    assert s.limits.memoria_gb == 4u64 && s.outbox[0] is .Limits(_)
+    send(mut s, .Autostarted { on: false, error: "negado" })
+    assert s.autostart && s.alert == "negado"
+    send(mut s, .Autostarted { on: false, error: "" })
+    assert !s.autostart
+}
+
+test "login runs only the quiet watcher, for this user" {
+    let t = Tools { cli: "c", home: "h", app: r"C:\Meus Apps\Blooder.exe" }
+    let args = autostart_args(t, true)
+    assert args[1].starts_with("HKCU") && args.contains("\"C:\\Meus Apps\\Blooder.exe\" vigia")
+    assert autostart_args(t, false)[0] == "delete"
+}
+
+test "the tools are looked for beside the app, whatever the current folder is" {
+    if std.os.target() is .Windows {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            std.sys.Fs.make_dir_all(std.path.join(r"C:\Meus Apps", "bin"))?
+            std.sys.write_text(std.path.join(std.path.join(r"C:\Meus Apps", "bin"), "blooder.exe"), "x")?
+            assert tools_near(r"C:\Meus Apps\Blooder.exe", "h").cli.starts_with(r"C:\Meus Apps")
+            assert tools_near(r"C:\Outro\Blooder.exe", "h").cli == ""
+        }
+    }
+}
+
+test "losing the connection never forgets the order to turn the engine on" {
+    let s = ours()
+    s.outbox.push(.Disk)
+    send(mut s, .Lost("sem motor"))
+    assert s.outbox.len() == 1u64 && s.outbox[0] is .Power(true)
+}
+
+test "the engine's own words explain a failure" {
+    assert last_line("Baixando...\r\nFalta o WSL.\r\n\r\n") == "Falta o WSL."
+    assert last_line("") == "O comando não funcionou."
+}

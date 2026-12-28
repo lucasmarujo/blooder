@@ -10,3 +10,7 @@ test "status counts only active containers as running" {
     let v = docker_api.Version { engine: "29", api: "1.5", system: "linux/amd64" }
     assert status_text(v, []).contains("0 rodando, 0 parados")
 }
+
+test "the engine files are beside the program, not in the current folder" {
+    if std.os.target() is .Windows { assert places(r"C:\a b\blooder.exe", "h").shipped.starts_with(r"C:\a b") }
+}

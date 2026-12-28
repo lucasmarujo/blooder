@@ -7,6 +7,8 @@ const MIN_H: f32 = 420.0
 const IDLE_MS: u64 = 60000u64
 const SHARED_THREAD_MS: i64 = 15i64
 const TOO_MANY: str = "Muitos pedidos ao mesmo tempo. Tente de novo em instantes."
+const WATCH: str = "vigia"
+const PATIENCE_MS: i64 = 400i64
 const DEMO: str = "demo"
 
 @target(os: "windows")
@@ -16,6 +18,17 @@ priv extern service EnvSys {
 
 priv fn use_grayscale_text() needs { EnvSys } {
     if std.os.target() is .Windows { let _ = EnvSys.set_environment_variable(c"BLOOD_UI_CLEARTYPE", c"0") }
+}
+
+priv fn find_tools() -> Tools needs { engine.HostSys, std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        let app = engine.program() ?? ""
+        let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+        if app == "" || local == "" { return Tools {} }
+        tools_near(app, std.path.join(local, "Blooder"))
+    } else {
+        Tools {}
+    }
 }
 
 priv fn upload_logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
@@ -107,20 +120,33 @@ priv fn run_window(h: Hub, mut s: State) needs { ui.WindowHost, std.tasks.Tasks,
     }
 }
 
+priv fn watch() -> u8 needs { engine.HostSys, std.sys.Env, std.sys.Fs } {
+    let cli = find_tools().cli
+    if cli == "" { return 1u8 }
+    if std.os.target() is .Windows {
+        if (try engine.launch("\"$cli\" serve dormindo")) is .Ok(_) { 0u8 } else { 1u8 }
+    } else {
+        1u8
+    }
+}
+
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, transport.PipeSys, WakeSys, EnvSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, transport.PipeSys, engine.HostSys, WakeSys, EnvSys, std.tasks.Tasks = std.tasks.PoolTasks } {
         use_grayscale_text()
         let args = std.os.args()
+        if args.len() == 1u64 && args[0] == WATCH { return watch() }
         let demo = args.len() > 0u64 && args[0] == DEMO
         let extra = if args.len() > 1u64 { std.num.parse_u64(args[1]) ?? 0u64 } else { 0u64 }
         let state = if demo { sample_state(extra) } else { State.new([], []) }
-        let hub = Hub.new(prefs_folder())
+        let hub = Hub.new(prefs_folder(), find_tools(), false)
         defer hub.release()
         if demo {
             run_window(hub, mut state)
             return 0u8
         }
-        state.dark = !load_prefs(hub.prefs).claro
+        let prefs = load_prefs(hub.prefs)
+        state.adopt(prefs, hub.tools.cli != "", engine.load_config(hub.tools.home))
+        if state.own { hub.own.store(1u32, .Release) }
         let look = docker_api.Lookup.from_env()
         scope {
             let link = fork { run_link(hub, look) }
@@ -136,9 +162,11 @@ pub fn main() -> u8 {
             std.tasks.Task.join_ok(move stats)
             std.tasks.Task.join_ok(move orders)
             std.tasks.Task.join_ok(move more_orders)
-            std.tasks.Task.join_ok(move slow_orders)
             std.tasks.Task.join_ok(move logs)
             std.tasks.Task.join_ok(move terminal)
+            if hub.busy.load(.Acquire) != 0u32 { std.sys.Clock.sleep(std.time.millis(PATIENCE_MS)) }
+            if hub.busy.load(.Acquire) != 0u32 { std.os.exit(0u8) }
+            std.tasks.Task.join_ok(move slow_orders)
         }
         0u8
     }

@@ -7,7 +7,7 @@ const WAIT_MS: i64 = 250i64
 const STOP_TRIES: u64 = 80u64
 
 fn places(program: str, home: str) -> engine.Places {
-    engine.Places { shipped: std.path.join(std.path.parent(program) ?? "", "engine"), home: home.clone() }
+    engine.Places { shipped: std.path.join(std.path.parent_in(std.path.host_flavor(), program) ?? "", "engine"), home: home.clone() }
 }
 
 priv fn home() -> str needs { std.sys.Env } fails { engine.Trouble } {
@@ -83,7 +83,7 @@ priv fn remove(word: str) needs { engine.HostSys, std.sys.Clock, std.sys.Process
 
 priv fn obey(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
     let quit = std.sync.Atomic.new<u32>(0u32)
-    if args[0] == "serve" { return if engine.keep_serving(home()?)? { 0u8 } else { 1u8 } }
+    if args[0] == "serve" { return if engine.keep_serving(home()?, args.len() == 2u64)? { 0u8 } else { 1u8 } }
     if args[0] == "doctor" { return doctor(quit)? }
     if args[0] == "start" { start(engine.program()?, quit)? } else if args[0] == "stop" { stop()? } else { remove(if args.len() == 2u64 { args[1].clone() } else { "" })? }
     0u8

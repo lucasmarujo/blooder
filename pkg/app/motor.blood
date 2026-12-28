@@ -1,0 +1,84 @@
+namespace app
+
+const MEMORY_GB: [u64; 5] = [0u64, 2u64, 4u64, 8u64, 16u64]
+const CPUS: [u64; 5] = [0u64, 1u64, 2u64, 4u64, 8u64]
+const SLEEP_MIN: [u64; 4] = [0u64, 10u64, 30u64, 60u64]
+const SETTING_W: f32 = 180.0
+const SWITCH_LOG: str = "motor.log"
+const REG_NS: u64 = 15_000_000_000u64
+const RUN_KEY: str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+
+fn tools_near(app: str, home: str) -> Tools needs { std.sys.Fs } {
+    let cli = std.path.join(std.path.join(std.path.parent_in(std.path.host_flavor(), app) ?? "", "bin"), "blooder.exe")
+    if std.sys.Fs.exists(cli) ?? false { Tools { cli, home: home.clone(), app: app.clone() } } else { Tools {} }
+}
+
+priv fn call(program: str, args: Vec<str>, limit_ns: u64) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = limit_ns
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        ""
+    } catch {
+        std.sys.Nonzero { output } => if output.stderr.trim() == "" { "O comando não funcionou." } else { output.stderr.trim() }
+        std.sys.IoError { kind, .. } => if kind is .TimedOut { "Demorou demais." } else { "Não consegui abrir $program." }
+    }
+}
+
+fn last_line(text: str) -> str {
+    let last = ""
+    for line in std.text.split(text, "\n") { if line.trim() != "" { last = line.trim() } }
+    if last == "" { "O comando não funcionou." } else { last }
+}
+
+fn switch_engine(t: Tools, on: bool, quit: std.sync.Atomic<u32>) -> str needs { engine.HostSys, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        let log = std.path.join(t.home, SWITCH_LOG)
+        if (try std.sys.Fs.make_dir_all(t.home)) is .Err(_) { return "Não consegui criar a pasta ${t.home}." }
+        match try engine.run_free("\"${t.cli}\" ${if on { "start" } else { "stop" }}", log, quit) {
+            .Ok(code) => if code == .Some(1u32) { last_line(std.sys.Fs.read_text(log) ?? "") } else { "" }
+            .Err(_) => "Não consegui abrir ${t.cli}."
+        }
+    } else {
+        "Este sistema usa o Docker que já está instalado."
+    }
+}
+
+fn autostart_args(t: Tools, on: bool) -> Vec<str> {
+    if on { ["add", RUN_KEY, "/v", "Blooder", "/t", "REG_SZ", "/d", "\"${t.app}\" vigia", "/f"] } else { ["delete", RUN_KEY, "/v", "Blooder", "/f"] }
+}
+
+fn set_autostart(t: Tools, on: bool) -> str needs { std.sys.Process } { call("reg.exe", autostart_args(t, on), REG_NS) }
+
+fn State.prefs(s: State) -> Prefs { Prefs { claro: !s.dark, motor: s.own, com_windows: s.autostart } }
+
+fn State.adopt(mut s: State, prefs: Prefs, can_own: bool, limits: engine.Config) {
+    s.dark = !prefs.claro
+    s.can_own = can_own
+    s.own = can_own && prefs.motor
+    s.autostart = prefs.com_windows
+    s.limits = limits
+    if s.own { s.switch_power(true) }
+}
+
+fn State.use_own(mut s: State, own: bool) {
+    if !s.can_own || s.own == own || !(s.power is .Idle) { return }
+    s.lose("")
+    s.own = own
+    s.link = .Connecting
+    s.selected = .None
+    s.containers = []
+    s.projects = []
+    s.rebuild()
+    s.outbox.push(.Engine(own))
+    s.outbox.push(.Save(s.prefs()))
+    if own { s.switch_power(true) }
+}
+
+fn State.switch_power(mut s: State, on: bool) {
+    if !s.own || !(s.power is .Idle) { return }
+    s.alert = ""
+    s.power = if on { .Starting } else { .Stopping }
+    s.outbox.push(.Power(on))
+}

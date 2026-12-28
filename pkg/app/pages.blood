@@ -268,18 +268,60 @@ fn disk_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     }
 }
 
-fn settings_page(mut v: ui.View<Msg>, s: State, p: Palette) {
+fn choice(mut v: ui.View<Msg>, key: str, name: str, chosen: bool, move msg: Msg, p: Palette) {
+    text_button(mut v, key, name, if chosen { p.wash(0.12) } else { p.raised }, if chosen { p.text } else { p.muted }, .Hug, move msg)
+    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn limit_text(n: u64, unit: str) -> str { if n == 0u64 { "Sem limite" } else { "$n$unit" } }
+
+fn sleep_text(minutes: u64) -> str { if minutes == 0u64 { "Nunca" } else if minutes == 60u64 { "1 hora" } else { "$minutes min" } }
+
+fn own_settings(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let line = ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }
+    let c = s.limits
+    v.row("power", line) { mut v =>
+        cell(mut v, "name", "Ligado", SETTING_W, p.text)
+        power_button(mut v, s, p)
+    }
+    v.row("memory", line) { mut v =>
+        cell(mut v, "name", "Memória dos containers", SETTING_W, p.text)
+        for n in MEMORY_GB { choice(mut v, "gb$n", limit_text(n, " GB"), c.memoria_gb == n, .Limit(engine.Config { memoria_gb: n, ..c }), p) }
+    }
+    v.row("cpus", line) { mut v =>
+        cell(mut v, "name", "Processadores", SETTING_W, p.text)
+        for n in CPUS { choice(mut v, "cpu$n", limit_text(n, ""), c.cpus == n, .Limit(engine.Config { cpus: n, ..c }), p) }
+    }
+    v.row("sleep", line) { mut v =>
+        cell(mut v, "name", "Dormir sem uso", SETTING_W, p.text)
+        for n in SLEEP_MIN { choice(mut v, "min$n", sleep_text(n), c.sleep_min() == n, .Limit(engine.Config { dormir_min: .Some(n), ..c }), p) }
+    }
+    v.row("login", line) { mut v =>
+        cell(mut v, "name", "Abrir com o Windows", SETTING_W, p.text)
+        choice(mut v, "no", "Não", !s.autostart, .Autostart(false), p)
+        choice(mut v, "yes", "Sim", s.autostart, .Autostart(true), p)
+    }
+    label(mut v, "sleep-note", "Dormindo, o motor devolve a memória. Ele só dorme sem containers rodando e acorda sozinho.", 12.5, ui.FACE_REGULAR, p.muted)
+}
+
+fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     plain_header(mut v, "Ajustes", p)
+    banner(mut v, s, w, p)
     let st = v.style(ui.Style { pad: ui.Insets.xy(PAD, 0.0) })
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: st }) { mut v =>
-        v.row("theme", ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
-            cell(mut v, "name", "Aparência", 160.0, p.text)
+        v.row("theme", ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
+            cell(mut v, "name", "Aparência", SETTING_W, p.text)
             text_button(mut v, "toggle", if s.dark { "Usar tema claro" } else { "Usar tema escuro" }, p.raised, p.text, .Hug, .ToggleTheme)
         }
-        v.row("engine", ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
-            cell(mut v, "name", "Motor", 160.0, p.text)
+        v.row("engine", ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
+            cell(mut v, "name", "Motor", SETTING_W, p.text)
+            if s.can_own {
+                choice(mut v, "docker", "Docker deste computador", !s.own, .UseOwn(false), p)
+                choice(mut v, "own", "Motor do Blooder", s.own, .UseOwn(true), p)
+            }
             link_mark(mut v, s.link, p)
         }
+        if s.can_own && s.own { own_settings(mut v, s, p) }
     }
 }
 

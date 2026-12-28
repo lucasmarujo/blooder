@@ -2,15 +2,20 @@ namespace docker_api
 
 test "compose names and files are never read as options" {
     let c = Compose { name: "--help", files: "/a/compose.yaml,/b/x y.yaml", folder: "/a" }
-    assert compose_args(c, .Up) == ["compose", "--project-name=--help", "--file=/a/compose.yaml", "--file=/b/x y.yaml", "up", "--detach"]
+    assert compose_args(c, .Up, "") == ["compose", "--project-name=--help", "--file=/a/compose.yaml", "--file=/b/x y.yaml", "up", "--detach"]
 }
 
 test "compose down never asks to delete volumes" {
-    let args = compose_args(Compose { name: "loja", files: "", folder: "" }, .Down)
+    let args = compose_args(Compose { name: "loja", files: "", folder: "" }, .Down, "")
     assert args == ["compose", "--project-name=loja", "down"]
 }
 
 test "the compose error is its last real line" {
     assert compose_reason("aviso\n\x1b[31mporta em uso\x1b[0m\n\n") == "porta em uso"
     assert compose_reason("") != ""
+}
+
+test "another engine is named before the command" {
+    let args = compose_args(Compose { name: "a", files: "", folder: "" }, .Stop, "npipe:////./pipe/x")
+    assert args == ["--host=npipe:////./pipe/x", "compose", "--project-name=a", "stop"]
 }

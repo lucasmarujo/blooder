@@ -277,9 +277,8 @@ fn serve(line: str, asleep: bool) -> Stopped needs { HostSys } fails { std.sys.I
 
 fn pause_s(tries: u64) -> u64 { if tries < 5u64 { 1u64 << tries } else { MAX_PAUSE_S } }
 
-pub fn keep_serving(home: str) -> bool needs { HostSys, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+pub fn keep_serving(home: str, move asleep: bool) -> bool needs { HostSys, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let tries = 0u64
-    let asleep = false
     while tries < MAX_TRIES {
         let began = std.sys.Clock.now()
         let end = serve(load_config(home).line(), asleep)?

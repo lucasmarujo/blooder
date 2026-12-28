@@ -39,7 +39,7 @@ priv fn answer(command: str, look: docker_api.Lookup) -> str needs { docker_api.
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, transport.PipeSys } {
         let args = std.os.args()
-        if args.len() == 0u64 || args.len() > 2u64 || (args.len() == 2u64 && args[0] != "remove") {
+        if args.len() == 0u64 || args.len() > 2u64 || (args.len() == 2u64 && args[0] != "remove" && args[0] != "serve") {
             std.sys.Stdio.write_out(USAGE)?
             return 2u8
         }

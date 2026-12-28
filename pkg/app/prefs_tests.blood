@@ -3,11 +3,11 @@ namespace app
 test "the theme choice survives a restart and a broken file is ignored" {
     provide { std.sys.Fs = std.sys.MemFs } {
         assert !load_prefs("/cfg").claro
-        assert save_prefs("/cfg", Prefs { claro: true })
-        assert load_prefs("/cfg").claro
+        assert save_prefs("/cfg", Prefs { claro: true, motor: true, com_windows: false })
+        assert load_prefs("/cfg").claro && load_prefs("/cfg").motor
         std.sys.write_text("/cfg/ajustes.json", "{quebrado")?
         assert !load_prefs("/cfg").claro
-        assert !save_prefs("", Prefs { claro: true })
+        assert !save_prefs("", Prefs { claro: true, motor: true, com_windows: false })
     }
 }
 
