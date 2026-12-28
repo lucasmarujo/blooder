@@ -1,0 +1,196 @@
+namespace agent
+
+const SOCKET: str = "/var/run/docker.sock"
+const CHUNK: u64 = 32768u64
+const TRIES: u64 = 1200u64
+const TRY_MS: i64 = 25i64
+const MAX_LANES: u64 = 512u64
+const STDIN: i32 = 0i32
+const STDOUT: i32 = 1i32
+const NO_WAIT: i32 = 16448i32
+const SHUT_WRITE: i32 = 1i32
+const AGAIN: i32 = 11i32
+const INTERRUPTED: i32 = 4i32
+const CHANNEL: std.sys.Token = std.sys.Token { raw: 0u64 }
+
+@target(os: "linux")
+extern service SocketSys {
+    fn read(fd: i32, @ptr mut buf: [u8], len: u64) -> i64 fails { std.os.Errno } = "read"
+    fn write(fd: i32, @ptr buf: [u8], len: u64) -> i64 fails { std.os.Errno } = "write"
+    fn recv(fd: i32, @ptr mut buf: [u8], len: u64, flags: i32) -> i64 fails { std.os.Errno } = "recv"
+    fn send(fd: i32, @ptr buf: [u8], len: u64, flags: i32) -> i64 fails { std.os.Errno } = "send"
+    fn shutdown(fd: i32, how: i32) -> i32 fails { std.os.Errno } = "shutdown"
+    fn close(fd: i32) -> i32 fails { std.os.Errno } = "close"
+}
+
+struct Link { fd: i32, lane: bridge.Lane, reads: bool = false, writes: bool = false, shut: bool = false, over: bool = false }
+
+struct Agent { links: Vec<Link> = [], out: std.bytes.Bytes, chunk: Vec<u8>, stop: bool = false }
+
+@derive(Copy, Eq) enum Got { Some(u64), Later, Over }
+
+priv fn retry(code: i32) -> bool { code == AGAIN || code == INTERRUPTED }
+
+priv fn interest(read: bool, write: bool) -> std.sys.Interest {
+    if read && write { return std.sys.Interest.of(.Readable).union(std.sys.Interest.of(.Writable)) }
+    std.sys.Interest.of(if read { .Readable } else { .Writable })
+}
+
+priv fn connect() -> Option<i32> needs { std.os.Libc } {
+    match try std.os.unix_connect(SOCKET) {
+        .Ok(fd) => .Some(std.os.into_raw(move fd))
+        .Err(_) => .None
+    }
+}
+
+priv fn hang_up(fd: i32) needs { SocketSys } { let _ = try SocketSys.close(fd) }
+
+fn wait_engine() -> bool needs { std.os.Libc, SocketSys, std.sys.Clock } {
+    for _ in 0..TRIES {
+        if connect() is .Some(fd) {
+            hang_up(fd)
+            return true
+        }
+        std.sys.Clock.sleep(std.time.millis(TRY_MS))
+    }
+    false
+}
+
+fn Agent.find(a: Agent, id: u32) -> Option<u64> {
+    for i in 0..a.links.len() { if a.links[i].lane.id == id { return .Some(i) } }
+    .None
+}
+
+priv fn Agent.watch(mut a: Agent, i: u64, mut p: std.sys.Poller) needs { std.sys.Poll } {
+    let reads = a.links[i].lane.may_read() > 0u64 && !a.links[i].over
+    let writes = a.links[i].lane.waiting() > 0u64 && !a.links[i].over
+    if reads == a.links[i].reads && writes == a.links[i].writes { return }
+    let fd = a.links[i].fd
+    let key = std.sys.Token { raw: a.links[i].lane.id.to_u64() + 1u64 }
+    let known = a.links[i].reads || a.links[i].writes
+    let done = if !reads && !writes { try std.sys.Poll.deregister(mut p, fd) } else if known { try std.sys.Poll.modify(mut p, fd, key, interest(reads, writes)) } else { try std.sys.Poll.register(mut p, fd, key, interest(reads, writes)) }
+    if done is .Err(_) { a.links[i].over = true }
+    a.links[i].reads = reads
+    a.links[i].writes = writes
+}
+
+fn Agent.obey(mut a: Agent, f: bridge.Frame) needs { std.os.Libc, SocketSys } fails { bridge.BadFrame } {
+    if f.kind is .Stop { a.stop = true; return }
+    let at = a.find(f.id)
+    if f.kind is .Open {
+        if at is .Some(_) { fail bridge.BadFrame {} }
+        let fd: Option<i32> = if a.links.len() >= MAX_LANES { .None } else { connect() }
+        if fd is .Some(raw) { a.links.push(Link { fd: raw, lane: bridge.Lane.new(f.id) }) } else { bridge.write(mut a.out, .Close, f.id, 0u64) }
+        return
+    }
+    let i = match at {
+        .Some(found) => found
+        .None => return
+    }
+    match f.kind {
+        .Data => a.links[i].lane.accept(f.body.view_of())?
+        .End => a.links[i].lane.peer_done = true
+        .Close => { a.links[i].lane.peer_gone = true; a.links[i].over = true }
+        .Credit => a.links[i].lane.earn(f.amount)
+        _ => fail bridge.BadFrame {}
+    }
+}
+
+priv fn Agent.pull(mut a: Agent, i: u64) -> Got needs { SocketSys } {
+    let most = a.links[i].lane.may_read()
+    if most == 0u64 { return .Later }
+    match try SocketSys.recv(a.links[i].fd, mut a.chunk.slice_mut(0u64, most), most, NO_WAIT) {
+        .Ok(n) => if n <= 0i64 { .Over } else { .Some(n.to_u64()) }
+        .Err(e) => if retry(e.code) { .Later } else { a.links[i].over = true; .Later }
+    }
+}
+
+priv fn Agent.push(mut a: Agent, i: u64) needs { SocketSys } {
+    while a.links[i].lane.waiting() > 0u64 && !a.links[i].over {
+        let from = a.links[i].lane.sent
+        let left = a.links[i].lane.waiting()
+        match try SocketSys.send(a.links[i].fd, a.links[i].lane.queue.view_of()[from..from + left], left, NO_WAIT) {
+            .Ok(n) => a.links[i].lane.delivered(n.to_u64(), mut a.out)
+            .Err(e) => { if !retry(e.code) { a.links[i].over = true }; return }
+        }
+    }
+    if a.links[i].lane.peer_done && !a.links[i].shut && !a.links[i].over {
+        a.links[i].shut = true
+        let _ = try SocketSys.shutdown(a.links[i].fd, SHUT_WRITE)
+    }
+}
+
+priv fn Agent.serve(mut a: Agent, i: u64) needs { SocketSys } {
+    a.push(i)
+    match a.pull(i) {
+        .Some(n) => a.links[i].lane.send(a.chunk.view_of()[0..n], mut a.out)
+        .Over => { a.links[i].lane.local_done = true; bridge.write(mut a.out, .End, a.links[i].lane.id, 0u64) }
+        .Later => ()
+    }
+    if a.links[i].lane.local_done && a.links[i].shut { a.links[i].over = true }
+}
+
+priv fn Agent.sweep(mut a: Agent, mut p: std.sys.Poller) needs { SocketSys, std.sys.Poll } {
+    let i = 0u64
+    while i < a.links.len() {
+        a.watch(i, mut p)
+        if !a.links[i].over { i += 1u64; continue }
+        if a.links[i].reads || a.links[i].writes { let _ = try std.sys.Poll.deregister(mut p, a.links[i].fd) }
+        if !a.links[i].lane.peer_gone { bridge.write(mut a.out, .Close, a.links[i].lane.id, 0u64) }
+        hang_up(a.links[i].fd)
+        let _ = a.links.try_remove(i)
+    }
+}
+
+priv fn Agent.flush(mut a: Agent) needs { SocketSys } fails { std.os.Errno } {
+    let sent = 0u64
+    while sent < a.out.len() {
+        match try SocketSys.write(STDOUT, a.out.view_of()[sent..a.out.len()], a.out.len() - sent) {
+            .Ok(n) => sent += n.to_u64()
+            .Err(e) => if e.code != INTERRUPTED { fail e }
+        }
+    }
+    a.out.clear()
+}
+
+fn run() needs { std.os.Libc, SocketSys, std.sys.Poll } fails { std.os.Errno, std.sys.IoError, bridge.BadFrame } {
+    let p = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut p) }
+    std.sys.Poll.register(mut p, STDIN, CHANNEL, interest(true, false))?
+    let a = Agent { out: std.bytes.Bytes.new(), chunk: Vec.filled<u8>(CHUNK, 0u8) }
+    let decoder = bridge.Decoder.new()
+    let ready: Vec<std.sys.PollEvent> = []
+    let frames: Vec<bridge.Frame> = []
+    bridge.write(mut a.out, .Ready, 0u32, 0u64)
+    while !a.stop {
+        a.flush()?
+        let _ = std.sys.Poll.wait(mut p, mut ready, .None)?
+        for e in ready {
+            if e.token.raw != 0u64 {
+                if a.find((e.token.raw - 1u64).to_u32()) is .Some(i) { a.serve(i) }
+                continue
+            }
+            let got = SocketSys.read(STDIN, mut a.chunk.slice_mut(0u64, CHUNK), CHUNK)?
+            if got <= 0i64 { return }
+            frames.clear()
+            decoder.feed(a.chunk.view_of()[0..got.to_u64()], mut frames)?
+            for f in frames {
+                a.obey(f)?
+                if a.find(f.id) is .Some(i) { a.serve(i) }
+            }
+        }
+        a.sweep(mut p)
+    }
+}
+
+pub fn main() -> u8 {
+    if std.os.target() is .Linux {
+        provide { std.sys.Host, std.os.Libc, SocketSys } {
+            if !wait_engine() { return 1u8 }
+            let done: Option<()> = try run()
+            if done is .Some(_) { 0u8 } else { 2u8 }
+        }
+    } else {
+        1u8
+    }
+}

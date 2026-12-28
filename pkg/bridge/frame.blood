@@ -1,0 +1,120 @@
+namespace bridge
+
+pub const WINDOW: u64 = 262144u64
+pub const MAX_BODY: u64 = 32768u64
+const HEAD: u64 = 9u64
+
+@derive(Copy, Eq, Show) pub enum Kind { Ready, Open, Data, End, Close, Credit, Stop }
+
+@derive(Eq, Show) pub struct Frame { pub kind: Kind, pub id: u32, pub amount: u64, pub body: Vec<u8> }
+
+@derive(Copy, Eq, Show) pub struct BadFrame {}
+
+pub struct Decoder { priv held: Vec<u8> = [] }
+
+fn Kind.code(k: Kind) -> u8 {
+    match k {
+        .Ready => 1u8
+        .Open => 2u8
+        .Data => 3u8
+        .End => 4u8
+        .Close => 5u8
+        .Credit => 6u8
+        .Stop => 7u8
+    }
+}
+
+fn kind_of(code: u8) -> Option<Kind> {
+    match code {
+        1u8 => .Some(.Ready)
+        2u8 => .Some(.Open)
+        3u8 => .Some(.Data)
+        4u8 => .Some(.End)
+        5u8 => .Some(.Close)
+        6u8 => .Some(.Credit)
+        7u8 => .Some(.Stop)
+        _ => .None
+    }
+}
+
+priv fn push_u32(mut out: std.bytes.Bytes, n: u32) {
+    out.push_bytes([((n >> 24u32) & 255u32).to_u8(), ((n >> 16u32) & 255u32).to_u8(), ((n >> 8u32) & 255u32).to_u8(), (n & 255u32).to_u8()])
+}
+
+priv fn read_u32(b: [u8], at: u64) -> u32 {
+    (b[at].to_u32() << 24u32) | (b[at + 1u64].to_u32() << 16u32) | (b[at + 2u64].to_u32() << 8u32) | b[at + 3u64].to_u32()
+}
+
+pub fn write(mut out: std.bytes.Bytes, kind: Kind, id: u32, amount: u64) {
+    out.push_bytes([kind.code()])
+    push_u32(mut out, id)
+    push_u32(mut out, amount.to_u32())
+}
+
+pub fn write_data(mut out: std.bytes.Bytes, id: u32, body: [u8]) {
+    write(mut out, .Data, id, body.len())
+    out.push_bytes(body)
+}
+
+pub fn Decoder.new() -> Decoder { Decoder {} }
+
+pub fn Decoder.feed(mut d: Decoder, bytes: [u8], mut out: Vec<Frame>) fails { BadFrame } {
+    for b in bytes { d.held.push(b) }
+    let at = 0u64
+    while d.held.len() - at >= HEAD {
+        let kind = match kind_of(d.held[at]) {
+            .Some(k) => k
+            .None => fail BadFrame {}
+        }
+        let id = read_u32(d.held.view_of(), at + 1u64)
+        let amount = read_u32(d.held.view_of(), at + 5u64).to_u64()
+        let size = if kind is .Data { amount } else { 0u64 }
+        if size > MAX_BODY || amount > WINDOW { fail BadFrame {} }
+        if d.held.len() - at < HEAD + size { break }
+        out.push(Frame { kind, id, amount, body: d.held.view_of()[at + HEAD..at + HEAD + size].to_vec() })
+        at += HEAD + size
+    }
+    if at > 0u64 { d.held = d.held.view_of()[at..d.held.len()].to_vec() }
+}
+
+pub struct Lane {
+    pub id: u32
+    pub credit: u64 = WINDOW
+    pub queue: std.bytes.Bytes
+    pub sent: u64 = 0u64
+    pub owed: u64 = 0u64
+    pub local_done: bool = false
+    pub peer_done: bool = false
+    pub peer_gone: bool = false
+}
+
+pub fn Lane.new(id: u32) -> Lane { Lane { id, queue: std.bytes.Bytes.new() } }
+
+pub fn Lane.waiting(l: Lane) -> u64 { l.queue.len() - l.sent }
+
+pub fn Lane.may_read(l: Lane) -> u64 { if l.local_done || l.peer_gone { 0u64 } else { std.num.min(l.credit, MAX_BODY) } }
+
+pub fn Lane.accept(mut l: Lane, body: [u8]) fails { BadFrame } {
+    if l.waiting() + body.len() > WINDOW { fail BadFrame {} }
+    l.queue.push_bytes(body)
+}
+
+pub fn Lane.delivered(mut l: Lane, n: u64, mut out: std.bytes.Bytes) {
+    l.sent += n
+    l.owed += n
+    if l.sent == l.queue.len() {
+        l.queue.clear()
+        l.sent = 0u64
+    }
+    if l.owed >= WINDOW / 4u64 || (l.owed > 0u64 && l.waiting() == 0u64) {
+        write(mut out, .Credit, l.id, l.owed)
+        l.owed = 0u64
+    }
+}
+
+pub fn Lane.send(mut l: Lane, bytes: [u8], mut out: std.bytes.Bytes) {
+    l.credit -= bytes.len()
+    write_data(mut out, l.id, bytes)
+}
+
+pub fn Lane.earn(mut l: Lane, n: u64) { l.credit = std.num.min(l.credit + n, WINDOW) }
