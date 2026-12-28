@@ -188,7 +188,7 @@ fn header(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         v.row("title-row", ui.Box { h: .Fixed { pt: 44.0 }, gap: 12.0, align: .Center }) { mut v =>
             label(mut v, "title", "Containers", 24.0, ui.FACE_SEMIBOLD, p.text)
             v.describe_heading()
-            if s.is_listing() { label(mut v, "summary", "${running} rodando, ${s.containers.len() - running} parados", 13.0, ui.FACE_REGULAR, p.muted) }
+            if s.is_listing() { label(mut v, "summary", "${running} rodando, ${stopped_text(s.containers.len() - running)}", 13.0, ui.FACE_REGULAR, p.muted) }
             v.space()
             if s.link is .Online && w >= COMPOSE_MIN_W { compose_box(mut v, s, p) }
         }

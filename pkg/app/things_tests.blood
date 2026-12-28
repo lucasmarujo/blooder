@@ -131,11 +131,17 @@ test "cleaning needs a confirmation for that same item" {
 }
 
 test "sizes are short" {
-    assert size_text(0u64) == "< 1 MB"
+    assert size_text(0u64) == "0 MB"
+    assert size_text(1u64) == "< 1 MB"
     assert size_text(1024u64 * 1024u64 * 1536u64) == "1,5 GB"
 }
 
 test "dates are readable and an unset date reads as never" {
     assert when_text("2026-12-28T22:14:22.164054048Z") == "2026-12-28 22:14:22 (UTC)"
     assert when_text("0001-01-01T00:00:00Z") == "Nunca" && when_text("") == "Nunca"
+}
+
+test "one stopped container is not plural" {
+    assert stopped_text(1u64) == "1 parado"
+    assert stopped_text(0u64) == "0 parados"
 }

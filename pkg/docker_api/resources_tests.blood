@@ -84,3 +84,11 @@ test "a shell asks for a terminal and never puts user text in the command" {
     let body = exec_body()
     assert body.contains("\"Tty\":true") && body.contains("exec bash || exec sh") && body.contains(TERM)
 }
+
+test "disk use from an older engine is added up here" {
+    let d = parse_disk(r#"{"LayersSize":900,"Images":[{"Size":500,"SharedSize":100,"Containers":0},{"Size":400,"SharedSize":-1,"Containers":2}],"Containers":[{"SizeRw":7,"State":"exited"},{"State":"running"}],"Volumes":[{"UsageData":{"Size":30,"RefCount":0}},{"UsageData":{"Size":-1,"RefCount":-1}},{}],"BuildCache":[{"Size":9,"InUse":false,"Shared":true},{"Size":5,"InUse":false,"Shared":false}]}"#)?
+    assert d.images == DiskUse { count: 2u64, total: 900u64, free: 400u64 }
+    assert d.containers == DiskUse { count: 2u64, total: 7u64, free: 7u64 }
+    assert d.volumes == DiskUse { count: 3u64, total: 30u64, free: 30u64 }
+    assert d.cache == DiskUse { count: 2u64, total: 5u64, free: 5u64 }
+}

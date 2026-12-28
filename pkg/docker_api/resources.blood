@@ -114,6 +114,38 @@ pub struct Version { pub engine: str, pub api: str, pub system: str }
     @std.Json(default: true) Reclaimable: i64
 }
 
+@derive(std.Json, Copy) struct OldImageWire {
+    @std.Json(default: true) Size: i64
+    @std.Json(default: true) SharedSize: i64
+    @std.Json(default: true) Containers: i64
+}
+
+@derive(std.Json) struct OldContainerWire {
+    @std.Json(default: true) SizeRw: i64
+    @std.Json(default: true) State: str
+}
+
+@derive(std.Json, Copy) struct OldVolumeUseWire {
+    @std.Json(default: true) Size: i64
+    @std.Json(default: true) RefCount: i64
+}
+
+@derive(std.Json, Copy) struct OldVolumeWire { @std.Json(default: true) UsageData: Option<OldVolumeUseWire> }
+
+@derive(std.Json, Copy) struct OldCacheWire {
+    @std.Json(default: true) Size: i64
+    @std.Json(default: true) InUse: bool
+    @std.Json(default: true) Shared: bool
+}
+
+@derive(std.Json) struct OldDiskWire {
+    @std.Json(default: true) LayersSize: i64
+    @std.Json(default: true) Images: Option<Vec<OldImageWire>>
+    @std.Json(default: true) Containers: Option<Vec<OldContainerWire>>
+    @std.Json(default: true) Volumes: Option<Vec<OldVolumeWire>>
+    @std.Json(default: true) BuildCache: Option<Vec<OldCacheWire>>
+}
+
 @derive(std.Json, Copy) struct DiskWire {
     @std.Json(default: true) ImageUsage: Option<UsageWire>
     @std.Json(default: true) ContainerUsage: Option<UsageWire>
@@ -235,8 +267,32 @@ priv fn use_of(w: Option<UsageWire>) -> DiskUse {
     }
 }
 
+fn DiskUse.add(mut d: DiskUse, size: i64, free: bool) {
+    let bytes = std.num.max(size, 0i64).to_u64()
+    d.count += 1u64
+    d.total += bytes
+    if free { d.free += bytes }
+}
+
+priv fn old_disk(json: str) -> Disk fails { std.json.Bad } {
+    let w = std.json.decode<OldDiskWire>(json)?
+    let images = use_of(.None)
+    let containers = use_of(.None)
+    let volumes = use_of(.None)
+    let cache = use_of(.None)
+    if w.Images is .Some(list) { for i in list { images.add(i.Size - std.num.max(i.SharedSize, 0i64), i.Containers == 0i64) } }
+    images.total = std.num.max(w.LayersSize, 0i64).to_u64()
+    if w.Containers is .Some(list) { for c in list { containers.add(c.SizeRw, c.State != "running" && c.State != "paused" && c.State != "restarting") } }
+    if w.Volumes is .Some(list) {
+        for v in list { if v.UsageData is .Some(u) { volumes.add(u.Size, u.RefCount == 0i64) } else { volumes.add(0i64, false) } }
+    }
+    if w.BuildCache is .Some(list) { for c in list { if c.Shared { cache.count += 1u64 } else { cache.add(c.Size, !c.InUse) } } }
+    Disk { images, containers, volumes, cache }
+}
+
 pub fn parse_disk(json: str) -> Disk fails { std.json.Bad } {
     let w = std.json.decode<DiskWire>(json)?
+    if w.ImageUsage is .None && w.ContainerUsage is .None && w.VolumeUsage is .None && w.BuildCacheUsage is .None { return old_disk(json)? }
     Disk { images: use_of(w.ImageUsage), containers: use_of(w.ContainerUsage), volumes: use_of(w.VolumeUsage), cache: use_of(w.BuildCacheUsage) }
 }
 

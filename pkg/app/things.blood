@@ -44,8 +44,11 @@ fn Screen.kind(s: Screen) -> Option<docker_api.Kind> {
     }
 }
 
+fn stopped_text(count: u64) -> str { if count == 1u64 { "1 parado" } else { "$count parados" } }
+
 fn size_text(bytes: u64) -> str {
     let mb = bytes.to_f64() / BYTES_PER_MB
+    if bytes == 0u64 { return "0 MB" }
     if mb < 1.0 { return "< 1 MB" }
     let gb = mb / 1024.0
     if gb < 1.0 { return "${mb.to_u64()} MB" }

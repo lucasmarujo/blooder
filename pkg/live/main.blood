@@ -2,6 +2,9 @@ namespace live
 
 const IMAGE: str = "hello-world:linux"
 const GREETING: str = "Hello from Docker!"
+const SERVICE: str = "nginx:alpine"
+const SERVICE_NAME: str = "blooder-live-web"
+const SERVICE_PORT: u16 = 18097u16
 const NAME: str = "blooder-live"
 const MISSING: str = "blooder-live-nao-existe"
 const TURNS: u64 = 300u64
@@ -21,8 +24,8 @@ priv fn pull(at: transport.Endpoint, image: str, quit: std.sync.Atomic<u32>) -> 
     }
 }
 
-priv fn has_image(list: Vec<docker_api.Image>) -> bool {
-    for i in list { if i.name == IMAGE { return true } }
+priv fn has_image(list: Vec<docker_api.Image>, image: str) -> bool {
+    for i in list { if i.name == image { return true } }
     false
 }
 
@@ -42,8 +45,44 @@ priv fn logs_have(at: transport.Endpoint, id: str, text: str, quit: std.sync.Ato
     false
 }
 
+priv fn heard(mut s: docker_api.Stream, text: str) -> bool needs { docker_api.Io } fails { docker_api.ApiError } {
+    let buf = std.bytes.Bytes.new()
+    for _ in 0..TURNS {
+        let tick = s.next(mut buf, NAP_MS)?
+        if std.text.from_utf8_lossy(buf.view_of()).contains(text) { return true }
+        if tick is .Ended { break }
+    }
+    false
+}
+
+priv fn service(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { docker_api.Io, std.sys.Stdio } fails { docker_api.ApiError } {
+    let known = has_image(docker_api.images(at, quit)?, SERVICE)
+    if !known { assert pull(at, SERVICE, quit)?.error == "" }
+    let events = docker_api.open_events(at, quit)?
+    defer events.close()
+    let id = docker_api.run_image(at, SERVICE, SERVICE_NAME, SERVICE_PORT, 80u16, quit)?
+    assert heard(mut events, id)?
+    say("eventos: ok")
+    let use = docker_api.usage(at, id, quit)?
+    assert use.cpus > 0u64 && use.memory > 0u64
+    say("uso: ${use.memory / 1024u64} KB, ${use.cpus} processadores")
+    let exec = docker_api.create_shell(at, id, quit)?
+    let shell = docker_api.open_shell(at, exec, quit)?
+    defer shell.close()
+    docker_api.resize_shell(at, exec, 30u64, 100u64, quit)?
+    shell.write(std.bytes.of_str("echo so\"\"ma $((40 + 2))\n").view_of())?
+    assert heard(mut shell, "soma 42")?
+    say("terminal: ok")
+    let d = docker_api.disk(at, quit)?
+    assert d.images.count > 0u64 && d.images.total > 0u64 && d.containers.count > 0u64
+    say("disco: ${d.images.count} imagens, ${d.images.total / 1048576u64} MB")
+    docker_api.act(at, id, .Stop, quit)?
+    docker_api.act(at, id, .Remove, quit)?
+    if !known { docker_api.remove(at, .Image, SERVICE, quit)? }
+}
+
 priv fn cycle(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { docker_api.Io, std.sys.Stdio } fails { docker_api.ApiError } {
-    let known = has_image(docker_api.images(at, quit)?)
+    let known = has_image(docker_api.images(at, quit)?, IMAGE)
     let pulled = pull(at, IMAGE, quit)?
     assert pulled.error == ""
     say("baixar: ${pulled.status}")
@@ -62,7 +101,7 @@ priv fn cycle(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { docker
     say("imagens=${docker_api.images(at, quit)?.len()} volumes=${docker_api.volumes(at, quit)?.len()} redes=${docker_api.networks(at, quit)?.len()}")
     if !known {
         docker_api.remove(at, .Image, IMAGE, quit)?
-        assert !has_image(docker_api.images(at, quit)?)
+        assert !has_image(docker_api.images(at, quit)?, IMAGE)
         say("apagar imagem: ok")
     }
     assert (try docker_api.remove(at, .Volume, MISSING, quit)) is .Err(_)
@@ -73,7 +112,11 @@ priv fn cycle(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { docker
 
 priv fn run(look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, std.sys.Stdio } fails { docker_api.ApiError } {
     let quit = std.sync.Atomic.new<u32>(0u32)
-    cycle(docker_api.locate(look)?, quit)?
+    let at = docker_api.locate(look)?
+    let v = docker_api.version(at, quit)?
+    say("motor ${v.engine}, API ${v.api}")
+    cycle(at, quit)?
+    service(at, quit)?
 }
 
 pub fn main() -> u8 {

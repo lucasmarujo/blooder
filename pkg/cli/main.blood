@@ -13,10 +13,12 @@ fn size(bytes: u64) -> str {
     "${tenths / 10u64},${tenths % 10u64} ${UNITS[unit]}"
 }
 
+fn stopped_text(count: u64) -> str { if count == 1u64 { "1 parado" } else { "$count parados" } }
+
 fn status_text(v: docker_api.Version, list: Vec<docker_api.Container>) -> str {
     let running = 0u64
     for c in list { if c.status.is_active() { running += 1u64 } }
-    "Docker ligado\nmotor: ${v.engine}\nAPI: ${v.api}\nsistema: ${v.system}\ncontainers: $running rodando, ${list.len() - running} parados\n"
+    "Docker ligado\nmotor: ${v.engine}\nAPI: ${v.api}\nsistema: ${v.system}\ncontainers: $running rodando, ${stopped_text(list.len() - running)}\n"
 }
 
 priv fn disk_line(name: str, d: docker_api.DiskUse) -> str { "$name: ${d.count}, ${size(d.total)}, dá para liberar ${size(d.free)}\n" }
