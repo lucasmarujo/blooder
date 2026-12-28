@@ -44,8 +44,8 @@ O app, a ponte com o motor e a linha de comando são escritos em Blood. Os conta
 | Fase | Entrega | Estado |
 |---|---|---|
 | 0 | Provas técnicas e medição inicial | Em andamento, [resultados](docs/fase-0.md) |
-| 1 | Cliente da API do Docker em Blood | A fazer |
-| 2 | App usando um Docker já instalado | Primeira tela pronta, com dados de exemplo |
+| 1 | Cliente da API do Docker em Blood | Em andamento: listar, medir, iniciar, parar, reiniciar e remover containers |
+| 2 | App usando um Docker já instalado | Em andamento: tela de containers ligada ao Docker |
 | 3 | Motor próprio nos três sistemas | A fazer |
 | 4 | Desempenho | A fazer |
 | 5 | Instaladores e versão 0.1 | A fazer |

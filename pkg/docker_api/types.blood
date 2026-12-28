@@ -1,0 +1,157 @@
+namespace docker_api
+
+const SHORT_ID: u64 = 12u64
+const STOPPED_CODES: [str; 4] = ["Exited (0)", "Exited (130)", "Exited (137)", "Exited (143)"]
+
+@derive(Copy, Eq, Show) pub enum Status { Running, Restarting, Paused, Stopped, Failed }
+
+@derive(Copy, Eq, Show) pub enum Action { Start, Stop, Restart, Resume, Remove }
+
+pub struct Container {
+    pub id: str
+    pub name: str
+    pub image: str
+    pub ports: str
+    pub project: str
+    pub status: Status
+}
+
+@derive(Copy, Eq, Show) pub struct Usage { pub cpu_total: u64, pub system_total: u64, pub cpus: u64, pub memory: u64 }
+
+pub enum ApiError {
+    Offline { reason: str }
+    Refused { code: u16, message: str }
+    BadReply
+    TimedOut
+    Cancelled
+}
+
+@derive(std.Json, Copy) struct PortWire {
+    @std.Json(default: true) PrivatePort: u64
+    @std.Json(default: true) PublicPort: u64
+}
+
+@derive(std.Json) struct LabelsWire {
+    @std.Json(rename: "com.docker.compose.project", default: true) project: str
+}
+
+@derive(std.Json) struct ContainerWire {
+    Id: str
+    @std.Json(default: true) Names: Option<Vec<str>>
+    @std.Json(default: true) Image: str
+    @std.Json(default: true) State: str
+    @std.Json(default: true) Status: str
+    @std.Json(default: true) Ports: Option<Vec<PortWire>>
+    @std.Json(default: true) Labels: Option<LabelsWire>
+}
+
+@derive(std.Json, Copy) struct CpuUsageWire { @std.Json(default: true) total_usage: u64 }
+
+@derive(std.Json) struct CpuWire {
+    @std.Json(default: true) cpu_usage: Option<CpuUsageWire>
+    @std.Json(default: true) system_cpu_usage: u64
+    @std.Json(default: true) online_cpus: u64
+}
+
+@derive(std.Json, Copy) struct MemoryDetailWire { @std.Json(default: true) inactive_file: u64 }
+
+@derive(std.Json) struct MemoryWire {
+    @std.Json(default: true) usage: u64
+    @std.Json(default: true) stats: Option<MemoryDetailWire>
+}
+
+@derive(std.Json) struct StatsWire {
+    @std.Json(default: true) cpu_stats: Option<CpuWire>
+    @std.Json(default: true) memory_stats: Option<MemoryWire>
+}
+
+@derive(std.Json) struct MessageWire { @std.Json(default: true) message: str }
+
+pub fn Status.is_active(s: Status) -> bool { s is .Running || s is .Restarting }
+
+fn status_of(state: str, detail: str) -> Status {
+    if state == "running" { return .Running }
+    if state == "restarting" { return .Restarting }
+    if state == "paused" { return .Paused }
+    if state == "dead" { return .Failed }
+    if state != "exited" { return .Stopped }
+    for code in STOPPED_CODES { if detail.starts_with(code) { return .Stopped } }
+    .Failed
+}
+
+fn ports_of(ports: Vec<PortWire>) -> str {
+    let seen: Vec<str> = []
+    for p in ports {
+        if p.PublicPort == 0u64 { continue }
+        let text = "${p.PublicPort}:${p.PrivatePort}"
+        if !seen.contains(text) { seen.push(text) }
+    }
+    std.text.join(seen, ", ")
+}
+
+fn short_id(id: str) -> str {
+    let out = ""
+    let left = SHORT_ID
+    for c in id.chars() {
+        if left == 0u64 { break }
+        out.push_char(c)
+        left -= 1u64
+    }
+    out
+}
+
+fn image_of(image: str) -> str {
+    if image.starts_with("sha256:") { short_id(image.replace("sha256:", "")) } else { image.clone() }
+}
+
+pub fn parse_containers(json: str) -> Vec<Container> fails { std.json.Bad } {
+    let wires = std.json.decode<Vec<ContainerWire>>(json)?
+    [container_of(w) for w in wires]
+}
+
+priv fn container_of(w: ContainerWire) -> Container {
+    let name = match w.Names {
+        .Some(names) => if names.len() > 0u64 { names[0].strip_prefix("/") ?? names[0].clone() } else { short_id(w.Id) }
+        .None => short_id(w.Id)
+    }
+    Container {
+        id: w.Id.clone()
+        name
+        image: image_of(w.Image)
+        ports: match w.Ports { .Some(ports) => ports_of(ports), .None => "" }
+        project: match w.Labels { .Some(l) => l.project.clone(), .None => "" }
+        status: status_of(w.State, w.Status)
+    }
+}
+
+pub fn parse_usage(json: str) -> Usage fails { std.json.Bad } {
+    let wire = std.json.decode<StatsWire>(json)?
+    let usage = Usage { cpu_total: 0u64, system_total: 0u64, cpus: 0u64, memory: 0u64 }
+    if wire.cpu_stats is .Some(cpu) {
+        usage.system_total = cpu.system_cpu_usage
+        usage.cpus = cpu.online_cpus
+        if cpu.cpu_usage is .Some(total) { usage.cpu_total = total.total_usage }
+    }
+    if wire.memory_stats is .Some(memory) {
+        let cache = match memory.stats { .Some(d) => d.inactive_file, .None => 0u64 }
+        usage.memory = std.u64.saturating_sub(memory.usage, cache)
+    }
+    usage
+}
+
+pub fn Usage.cpu_percent(now: Usage, before: Usage) -> f32 {
+    if now.system_total <= before.system_total || now.cpu_total < before.cpu_total { return 0.0 }
+    let used = (now.cpu_total - before.cpu_total).to_f64()
+    let all = (now.system_total - before.system_total).to_f64()
+    (used / all * now.cpus.to_f64() * 100.0).to_f32()
+}
+
+pub fn ApiError.text(e: ApiError) -> str {
+    match e {
+        .Offline { reason } => reason.clone()
+        .Refused { code, message } => if message == "" { "O Docker respondeu com o erro ${code}." } else { message.clone() }
+        .BadReply => "O Docker mandou uma resposta que não deu para entender."
+        .TimedOut => "O Docker demorou demais para responder."
+        .Cancelled => "Cancelado."
+    }
+}

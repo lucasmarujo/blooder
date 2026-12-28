@@ -2,7 +2,11 @@ namespace app
 
 const WINDOW_W: f32 = 1180.0
 const WINDOW_H: f32 = 740.0
-const POLL_MS: u64 = 16u64
+const MIN_W: f32 = 720.0
+const MIN_H: f32 = 420.0
+const IDLE_MS: u64 = 60000u64
+const SHARED_THREAD_MS: i64 = 15i64
+const DEMO: str = "demo"
 
 @target(os: "windows")
 priv extern service EnvSys {
@@ -22,18 +26,63 @@ priv fn upload_logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
     }
 }
 
+priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let kind = ui.app.WindowKind.Standard { initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H }, min: .Some(ui.Size { w: MIN_W, h: MIN_H }) }
+    sh.window_with(ui.app.MAIN, "Blooder", ui.app.WindowSpec { kind, theme: if s.dark { .Dark } else { .Light } })
+}
+
+priv fn exchange(h: Hub, mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+    while h.inbox.try_recv() is .Ok(msg) { let _ = r.send(mut s, ui.app.MAIN, msg.clone(), on) }
+    for order in std.mem.replace(mut s.outbox, []) {
+        if h.orders.try_send(order.clone()) is .Err(_) { let _ = r.send(mut s, ui.app.MAIN, .Acted { id: order.id.clone(), error: "Muitos pedidos ao mesmo tempo. Tente de novo em instantes." }, on) }
+    }
+    let ids = s.watched()
+    h.watched.with(|mut w| { if w != ids { w = ids.clone() } })
+}
+
+priv fn run_window(h: Hub, mut s: State) needs { ui.WindowHost, std.tasks.Tasks, std.sys.Clock } {
+    let shares_thread = !(s.link is .Demo) && std.tasks.Tasks.width() < 2u64
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_idle_wait_ms(0u64)
+    while r.next(mut s, shell, |_id, st, mut v| draw(st, mut v), on) {
+        if h.host.load(.Relaxed) == 0u64 {
+            let _ = r.with_window(ui.app.MAIN) { mut sh => s.logo = upload_logo(mut sh) }
+            h.host.store(r.window_handle(ui.app.MAIN), .Release)
+            if !shares_thread { r.set_idle_wait_ms(IDLE_MS) }
+            r.wake_now()
+        }
+        exchange(h, mut s, mut r)
+        if shares_thread { std.sys.Clock.sleep(std.time.millis(SHARED_THREAD_MS)) }
+    }
+}
+
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemEnv, EnvSys } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, transport.PipeSys, WakeSys, EnvSys, std.tasks.Tasks = std.tasks.PoolTasks } {
         use_grayscale_text()
         let args = std.os.args()
-        let extra = if args.len() == 1u64 { std.num.parse_u64(args[0]) ?? 0u64 } else { 0u64 }
-        let state = sample_state(extra)
-        let sh = ui.Window.open(WINDOW_W, WINDOW_H, "Blooder", .Dark, ui.SurfaceMode.Standard {})
-        if !sh.is_open() { return 2u8 }
-        defer sh.close()
-        state.logo = upload_logo(mut sh)
-        let scene = ui.Scene.new<Msg>(WINDOW_W, WINDOW_H)
-        sh.run_with(mut scene, mut state, POLL_MS, draw, on)
+        let demo = args.len() > 0u64 && args[0] == DEMO
+        let extra = if args.len() > 1u64 { std.num.parse_u64(args[1]) ?? 0u64 } else { 0u64 }
+        let state = if demo { sample_state(extra) } else { State.new([], []) }
+        let hub = Hub.new()
+        defer hub.release()
+        if demo {
+            run_window(hub, mut state)
+            return 0u8
+        }
+        let look = docker_api.Lookup.from_env()
+        scope {
+            let link = fork { run_link(hub, look) }
+            let stats = fork { run_stats(hub, look) }
+            let orders = fork { run_orders(hub, look) }
+            let more_orders = fork { run_orders(hub, look) }
+            run_window(hub, mut state)
+            hub.stop()
+            std.tasks.Task.join_ok(move link)
+            std.tasks.Task.join_ok(move stats)
+            std.tasks.Task.join_ok(move orders)
+            std.tasks.Task.join_ok(move more_orders)
+        }
         0u8
     }
 }

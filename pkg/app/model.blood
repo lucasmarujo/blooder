@@ -4,9 +4,9 @@ const GROUP_H: f32 = 40.0
 const ITEM_H: f32 = 52.0
 const OVERSCAN: f32 = 104.0
 const HISTORY: u64 = 32u64
+const BYTES_PER_MB: f64 = 1048576.0
+const NO_PROJECT: str = "Sem projeto"
 const DEFAULT_VIEW_H: f32 = 600.0
-
-@derive(Copy, Eq, Show) pub enum Status { Running, Restarting, Stopped, Failed }
 
 @derive(Copy, Eq, Show) pub enum Screen { Containers, Images, Volumes, Networks, Settings }
 
@@ -14,28 +14,39 @@ const DEFAULT_VIEW_H: f32 = 600.0
 
 @derive(Copy, Eq, Show) pub enum Row { Group { project: u64 }, Item { at: u64 } }
 
+@derive(Eq, Show) pub enum Link { Demo, Connecting, Online, Offline { reason: str } }
+
+pub struct Reading { id: str, cpu: Option<f32>, memory_mb: f32 }
+
+@derive(Copy, Eq) pub struct Sample { cpu: f32, memory_mb: f32 }
+
 pub struct Container {
+    id: str
     name: str
     image: str
     ports: str
     project: u64
-    status: Status
-    cpu: f32
-    memory_mb: f32
+    status: docker_api.Status
+    cpu: Option<f32> = .None
+    memory_mb: Option<f32> = .None
+    busy: bool = false
 }
 
 pub struct Project { name: str, open: bool = true, total: u64 = 0u64, running: u64 = 0u64 }
 
 pub enum Msg {
     Go(Screen)
-    Pick(u64)
+    Pick(str)
     Step(i64)
     Close
-    ToggleRun(u64)
-    Restart(u64)
+    Act { id: str, action: docker_api.Action }
     AskRemove
     CancelRemove
-    Remove(u64)
+    Loaded(Vec<docker_api.Container>)
+    Measured(Vec<Reading>)
+    Lost(str)
+    Acted { id: str, error: str }
+    CloseAlert
     ToggleProject(u64)
     SetFilter(Filter)
     Search(str)
@@ -43,6 +54,8 @@ pub enum Msg {
     Scroll { dy: f32, view_h: f32 }
     ToggleTheme
 }
+
+pub struct Pending { id: str, done: bool = false }
 
 pub struct State {
     containers: Vec<Container>
@@ -52,7 +65,12 @@ pub struct State {
     content_h: f32 = 0.0
     scroll: f32 = 0.0
     view_h: f32 = DEFAULT_VIEW_H
-    selected: Option<u64> = .None
+    selected: Option<str> = .None
+    history: Vec<Sample> = []
+    link: Link = .Connecting
+    pending: Vec<Pending> = []
+    outbox: Vec<Order> = []
+    alert: str = ""
     confirm_remove: bool = false
     screen: Screen = .Containers
     filter: Filter = .All
@@ -61,12 +79,11 @@ pub struct State {
     logo: ui.ImageId = ui.ImageId.none()
 }
 
-pub fn Status.is_active(s: Status) -> bool { s is .Running || s is .Restarting }
-
-pub fn Status.label(s: Status) -> str {
+pub fn status_label(s: docker_api.Status) -> str {
     match s {
         .Running => "Rodando"
         .Restarting => "Reiniciando"
+        .Paused => "Pausado"
         .Stopped => "Parado"
         .Failed => "Falhou"
     }
@@ -83,7 +100,9 @@ fn percent(value: f32) -> str {
     "${tenths / 10u64},${tenths % 10u64}%"
 }
 
-fn megabytes(value: f32) -> str { "${std.f32.round(value).to_u64()} MB" }
+fn megabytes_of(bytes: u64) -> f32 { (bytes.to_f64() / BYTES_PER_MB).to_f32() }
+
+fn megabytes(value: f32) -> str { if value > 0.0 && value < 1.0 { "< 1 MB" } else { "${std.f32.round(value).to_u64()} MB" } }
 
 priv fn State.matches(s: State, c: Container, needle: str) -> bool {
     let by_status = match s.filter {
@@ -171,14 +190,13 @@ priv fn State.step(mut s: State, by: i64) {
     let n = s.rows.len().to_i64()
     let from: i64 = loop (i: u64 = 0u64) {
         if i >= s.rows.len() { break if by > 0i64 { -1i64 } else { n } }
-        if s.rows[i] is .Item { at } && s.selected == .Some(at) { break i.to_i64() }
+        if s.rows[i] is .Item { at } && s.is_selected(at) { break i.to_i64() }
         continue(i + 1u64)
     }
     loop (i: i64 = from + by) {
         if i < 0i64 || i >= n { break }
         if s.rows[i.to_u64()] is .Item { at } {
-            s.selected = .Some(at)
-            s.confirm_remove = false
+            s.select(s.containers[at].id)
             s.reveal(i.to_u64())
             break
         }
@@ -186,35 +204,144 @@ priv fn State.step(mut s: State, by: i64) {
     }
 }
 
-priv fn State.set_status(mut s: State, at: u64, status: Status) {
-    s.containers[at].status = status
+fn State.find(s: State, id: str) -> Option<u64> {
+    for i in 0..s.containers.len() { if s.containers[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn State.is_selected(s: State, at: u64) -> bool {
+    match s.selected {
+        .Some(id) => s.containers[at].id == id
+        .None => false
+    }
+}
+
+fn State.open_at(s: State) -> Option<u64> {
+    match s.selected {
+        .Some(id) => s.find(id)
+        .None => .None
+    }
+}
+
+priv fn State.select(mut s: State, id: str) {
+    if s.selected != .Some(id.clone()) { s.history.clear() }
+    s.selected = .Some(id.clone())
+    s.confirm_remove = false
+}
+
+fn State.is_listing(s: State) -> bool { s.link is .Demo || s.link is .Online }
+
+fn State.watched(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if !(s.link is .Online) || !(s.screen is .Containers) { return out }
+    let at = s.window(s.view_h)
+    for ix in at.first..at.end {
+        if s.rows[ix] is .Item { at: i } && s.containers[i].status is .Running { out.push(s.containers[i].id.clone()) }
+    }
+    if s.open_at() is .Some(i) && s.containers[i].status is .Running && !out.contains(s.containers[i].id) { out.push(s.containers[i].id.clone()) }
+    out
+}
+
+priv fn by_project(a: docker_api.Container, b: docker_api.Container) -> std.Ordering {
+    if (a.project == "") != (b.project == "") { return if a.project == "" { .Greater } else { .Less } }
+    let first = std.Ord.cmp(a.project, b.project)
+    if first is .Equal { std.Ord.cmp(a.name, b.name) } else { first }
+}
+
+priv fn State.load(mut s: State, move list: Vec<docker_api.Container>) {
+    std.slice.sort_by(mut list, by_project)
+    let old: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..s.containers.len() { let _ = old.put(s.containers[i].id.clone(), i) }
+    let closed: Vec<str> = [p.name.clone() for p in s.projects if !p.open]
+    s.pending = [p.clone() for p in s.pending if !p.done]
+    let projects: Vec<Project> = []
+    let containers: Vec<Container> = []
+    for c in list {
+        let project = if c.project == "" { NO_PROJECT } else { c.project }
+        if projects.len() == 0u64 || projects[projects.len() - 1u64].name != project {
+            projects.push(Project { name: project.clone(), open: !closed.contains(project) })
+        }
+        let next = Container { id: c.id.clone(), name: c.name.clone(), image: c.image.clone(), ports: c.ports.clone(), project: projects.len() - 1u64, status: c.status, busy: s.is_pending(c.id) }
+        if c.status is .Running && (try old.get(c.id)) is .Ok(i) {
+            next.cpu = s.containers[i].cpu
+            next.memory_mb = s.containers[i].memory_mb
+        }
+        containers.push(move next)
+    }
+    s.projects = move projects
+    s.containers = move containers
+    s.link = .Online
+    if s.open_at() is .None { s.selected = .None; s.confirm_remove = false; s.history.clear() }
     s.rebuild()
 }
 
-pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+priv fn State.is_pending(s: State, id: str) -> bool {
+    for p in s.pending { if p.id == id { return true } }
+    false
+}
+
+priv fn State.measure(mut s: State, readings: Vec<Reading>) {
+    for r in readings {
+        if s.find(r.id) is .Some(i) && s.containers[i].status is .Running {
+            if r.cpu is .Some(cpu) { s.containers[i].cpu = .Some(cpu) }
+            s.containers[i].memory_mb = .Some(r.memory_mb)
+            if s.is_selected(i) && r.cpu is .Some(cpu) {
+                if s.history.len() >= HISTORY { let _ = s.history.try_remove(0u64) }
+                s.history.push(Sample { cpu, memory_mb: r.memory_mb })
+            }
+        }
+    }
+}
+
+priv fn State.act(mut s: State, id: str, action: docker_api.Action) {
+    let at = match s.find(id) {
+        .Some(i) => i
+        .None => return
+    }
+    if s.containers[at].busy { return }
+    s.confirm_remove = false
+    if s.link is .Demo {
+        s.act_on_sample(at, action)
+        return
+    }
+    if !(s.link is .Online) { return }
+    s.alert = ""
+    s.containers[at].busy = true
+    s.pending.push(Pending { id: id.clone() })
+    s.outbox.push(Order { id: id.clone(), action })
+}
+
+priv fn State.finish(mut s: State, id: str, error: str) {
+    if error != "" {
+        s.alert = error.clone()
+        s.pending = [p.clone() for p in s.pending if p.id != id]
+        if s.find(id) is .Some(i) { s.containers[i].busy = false }
+        return
+    }
+    for i in 0..s.pending.len() { if s.pending[i].id == id { s.pending[i].done = true } }
+}
+
+priv fn State.lose(mut s: State, move reason: str) {
+    s.link = .Offline { reason: move reason }
+    s.pending.clear()
+    s.outbox.clear()
+    s.history.clear()
+    s.confirm_remove = false
+    s.alert = ""
+    for i in 0..s.containers.len() { s.containers[i].busy = false }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Go(screen) => s.screen = screen
-        .Pick(at) => {
-            s.selected = .Some(at)
-            s.confirm_remove = false
-        }
+        .Pick(id) => s.select(id)
         .Step(by) => s.step(by)
         .Close => {
             if s.confirm_remove { s.confirm_remove = false } else { s.selected = .None }
         }
-        .ToggleRun(at) => {
-            let next: Status = if s.containers[at].status.is_active() { .Stopped } else { .Running }
-            s.set_status(at, next)
-        }
-        .Restart(at) => s.set_status(at, .Running)
+        .Act { id, action } => s.act(id, action)
         .AskRemove => s.confirm_remove = true
         .CancelRemove => s.confirm_remove = false
-        .Remove(at) => {
-            let _ = s.containers.try_remove(at)
-            s.selected = .None
-            s.confirm_remove = false
-            s.rebuild()
-        }
         .ToggleProject(p) => {
             s.projects[p].open = !s.projects[p].open
             s.rebuild()
@@ -235,6 +362,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.scroll = s.clamped(s.clamped(s.scroll, view_h) + dy, view_h)
         }
         .ToggleTheme => s.dark = !s.dark
+        .Loaded(list) => s.load(move list)
+        .Measured(readings) => s.measure(readings)
+        .Lost(reason) => s.lose(move reason)
+        .Acted { id, error } => s.finish(id, error)
+        .CloseAlert => s.alert = ""
     }
-    move cmds
 }

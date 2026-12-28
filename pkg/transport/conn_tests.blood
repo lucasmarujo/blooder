@@ -1,0 +1,17 @@
+namespace transport
+
+test "a local pipe address becomes a Windows path" {
+    assert Endpoint.parse("npipe:////./pipe/docker_engine") == .Some(.Pipe { path: r"\\.\pipe\docker_engine" })
+}
+
+test "a socket address keeps its path" {
+    assert Endpoint.parse("unix:///var/run/docker.sock") == .Some(.Socket { path: "/var/run/docker.sock" })
+}
+
+test "remote addresses are refused" {
+    assert Endpoint.parse("tcp://127.0.0.1:2375") is .None
+    assert Endpoint.parse("ssh://user@host") is .None
+    assert Endpoint.parse("npipe:////server/pipe/docker_engine") is .None
+    assert Endpoint.parse("unix://relative.sock") is .None
+    assert Endpoint.parse("") is .None
+}

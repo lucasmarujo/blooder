@@ -194,9 +194,10 @@ Resultados em [`fase-0.md`](fase-0.md).
 ### Fase 2: app com Docker já instalado
 
 - [x] Definir o design e montar a tela de containers com dados de exemplo.
-- [ ] Encontrar o motor pelo `docker context`.
+- [x] Ligar a tela de containers ao Docker (`pkg/docker_api` e `pkg/transport`).
+- [x] Encontrar o motor pelo `docker context`.
 - [ ] Telas de containers, detalhe, imagens, volumes e redes.
-- [ ] Atualização por eventos e reconexão.
+- [x] Atualização por eventos e reconexão.
 - [ ] Teclado, leitor de tela, temas claro e escuro.
 
 **Pronto quando:** dá para passar um dia de trabalho sem abrir a interface do Docker Desktop.

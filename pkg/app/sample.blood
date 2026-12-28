@@ -1,7 +1,7 @@
 namespace app
 
-priv fn sample(move name: str, move image: str, move ports: str, project: u64, status: Status, cpu: f32, memory_mb: f32) -> Container {
-    Container { name: move name, image: move image, ports: move ports, project, status, cpu, memory_mb }
+priv fn sample(move name: str, move image: str, move ports: str, project: u64, status: docker_api.Status, cpu: f32, memory_mb: f32) -> Container {
+    Container { id: name.clone(), name: move name, image: move image, ports: move ports, project, status, cpu: .Some(cpu), memory_mb: .Some(memory_mb) }
 }
 
 pub fn sample_state(extra: u64) -> State {
@@ -27,11 +27,31 @@ pub fn sample_state(extra: u64) -> State {
     for i in 0..extra {
         containers.push(sample("container-${i}", "alpine:3", "", 3u64, .Running, 0.1, 4.0))
     }
-    State.new(move projects, move containers)
+    let s = State.new(move projects, move containers)
+    s.link = .Demo
+    s
 }
 
 fn sample_history(seed: u64, i: u64, level: f32) -> f32 {
     let wave = ((i * 7u64 + seed * 13u64) % 11u64).to_f32() / 11.0
     let slow = ((i + seed * 5u64) % 17u64).to_f32() / 17.0
     level * (0.62 + wave * 0.22 + slow * 0.30)
+}
+
+fn State.act_on_sample(mut s: State, at: u64, action: docker_api.Action) {
+    match action {
+        .Stop => s.containers[at].status = .Stopped
+        .Start | .Restart | .Resume => s.containers[at].status = .Running
+        .Remove => {
+            let _ = s.containers.try_remove(at)
+            s.selected = .None
+        }
+    }
+    s.rebuild()
+}
+
+fn State.samples(s: State, at: u64) -> Vec<Sample> {
+    if !(s.link is .Demo) { return s.history.clone() }
+    let c = s.containers[at]
+    [Sample { cpu: sample_history(at, i, c.cpu ?? 0.0), memory_mb: sample_history(at + 3u64, i, c.memory_mb ?? 0.0) } for i in 0u64..HISTORY]
 }

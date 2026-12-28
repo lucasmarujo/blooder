@@ -1,0 +1,101 @@
+namespace transport
+
+const NANOS_PER_MS: u64 = 1000000u64
+const PIPE_SCHEME: str = "npipe://"
+const PIPE_PREFIX: str = "//./pipe/"
+const SOCKET_SCHEME: str = "unix://"
+
+@derive(Eq, Show) pub enum Endpoint { Pipe { path: str }, Socket { path: str } }
+
+pub linear enum Conn { Pipe { pipe: Pipe }, Socket { fd: std.os.Fd, poller: std.sys.Poller, path: str } }
+
+pub fn Endpoint.parse(host: str) -> Option<Endpoint> {
+    if host.starts_with(PIPE_SCHEME) {
+        let path = host.replace(PIPE_SCHEME, "").replace("\\", "/")
+        if !path.starts_with(PIPE_PREFIX) || path.len() == PIPE_PREFIX.len() { return .None }
+        return .Some(.Pipe { path: path.replace("/", "\\") })
+    }
+    if host.starts_with(SOCKET_SCHEME) {
+        let path = host.replace(SOCKET_SCHEME, "")
+        if path.starts_with("/") { return .Some(.Socket { path }) }
+    }
+    .None
+}
+
+pub fn Conn.open(at: Endpoint) -> Conn needs { PipeSys, std.os.Libc, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    match at {
+        .Pipe { path } => {
+            if std.os.target() is .Windows { .Pipe { pipe: Pipe.open(path)? } } else { fail std.sys.io(.Invalid, path) }
+        }
+        .Socket { path } => {
+            let fd = try { std.os.unix_connect(path)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, path) }
+            errdefer std.sys.Net.close_quiet(move fd)
+            let poller = std.sys.Poll.open()?
+            std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 0u64 }, std.sys.Interest.of(.Readable))?
+            .Socket { fd: move fd, poller: move poller, path: path.clone() }
+        }
+    }
+}
+
+priv fn read_pipe(mut p: Pipe, mut into: std.bytes.Bytes, timeout_ms: u32) -> Received needs { PipeSys } fails { std.sys.IoError } {
+    if std.os.target() is .Windows { p.read_within(mut into, timeout_ms)? } else { .Closed }
+}
+
+priv fn write_pipe(mut p: Pipe, bytes: [u8], timeout_ms: u32) needs { PipeSys } fails { std.sys.IoError } {
+    if std.os.target() is .Windows { p.write_all(bytes, timeout_ms)? } else { fail std.sys.io(.Invalid, p.path) }
+}
+
+priv fn close_pipe(move p: Pipe) needs { PipeSys } {
+    if std.os.target() is .Windows {
+        p.close()
+    } else {
+        let Pipe { handle: _, event: _, path: _, overlapped: _, chunk: _ } = move p
+    }
+}
+
+priv fn read_socket(fd: std.os.Fd, mut poller: std.sys.Poller, mut into: std.bytes.Bytes, timeout_ms: u32) -> Received needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let ready: Vec<std.sys.PollEvent> = []
+    if std.sys.Poll.wait(mut poller, mut ready, .Some(timeout_ms.to_u64() * NANOS_PER_MS))? == 0u64 { return .TimedOut }
+    let got = std.sys.Net.recv_upto(fd, mut into, READ_CHUNK)?
+    if got == 0u64 { .Closed } else { .Data(got) }
+}
+
+pub fn Conn.read_within(mut c: Conn, mut into: std.bytes.Bytes, timeout_ms: u32) -> Received needs { PipeSys, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    match move c {
+        .Pipe { pipe } => {
+            let got = try read_pipe(mut pipe, mut into, timeout_ms)
+            c = .Pipe { pipe: move pipe }
+            got?
+        }
+        .Socket { fd, poller, path } => {
+            let got = try read_socket(fd, mut poller, mut into, timeout_ms)
+            c = .Socket { fd: move fd, poller: move poller, path: move path }
+            got?
+        }
+    }
+}
+
+pub fn Conn.write_all(mut c: Conn, bytes: [u8], timeout_ms: u32) needs { PipeSys, std.sys.Net } fails { std.sys.IoError } {
+    match move c {
+        .Pipe { pipe } => {
+            let sent = try write_pipe(mut pipe, bytes, timeout_ms)
+            c = .Pipe { pipe: move pipe }
+            sent?
+        }
+        .Socket { fd, poller, path } => {
+            let sent = try std.sys.Net.send(fd, bytes)
+            c = .Socket { fd: move fd, poller: move poller, path: move path }
+            sent?
+        }
+    }
+}
+
+pub fn Conn.close(move c: Conn) needs { PipeSys, std.sys.Net, std.sys.Poll } {
+    match move c {
+        .Pipe { pipe } => close_pipe(move pipe)
+        .Socket { fd, poller, path: _ } => {
+            std.sys.Poll.close(mut poller) ?? ()
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}

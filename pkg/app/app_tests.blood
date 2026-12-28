@@ -1,7 +1,23 @@
 namespace app
 
 priv fn send(mut s: State, move msg: Msg) {
-    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, move msg, mut cmds)
+}
+
+priv fn step(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut s, move msg, mut cmds)
+    move cmds
+}
+
+priv fn found(id: str, project: str, status: docker_api.Status) -> docker_api.Container {
+    docker_api.Container { id: id.clone(), name: "nome-${id}", image: "alpine:3", ports: "", project: project.clone(), status }
+}
+
+priv fn live() -> State {
+    let s = State.new([], [])
+    send(mut s, .Loaded([found("c", "", .Stopped), found("b", "loja", .Running), found("a", "loja", .Running)]))
+    s
 }
 
 priv fn items(s: State) -> u64 {
@@ -33,7 +49,7 @@ test "filters split running from stopped containers" {
 test "stopping a container updates its project count" {
     let s = sample_state(0u64)
     let before = s.projects[0].running
-    send(mut s, .ToggleRun(0u64))
+    send(mut s, .Act { id: "loja-web", action: .Stop })
     assert s.containers[0].status is .Stopped
     assert s.projects[0].running == before - 1u64
 }
@@ -46,22 +62,22 @@ test "closing a project hides its containers" {
 
 test "removing asks first and escape cancels the question before closing" {
     let s = sample_state(0u64)
-    send(mut s, .Pick(2u64))
+    send(mut s, .Pick("blog-mysql"))
     send(mut s, .AskRemove)
     send(mut s, .Close)
-    assert !s.confirm_remove && s.selected == .Some(2u64)
-    send(mut s, .Remove(2u64))
+    assert !s.confirm_remove && s.selected == .Some("blog-mysql")
+    send(mut s, .Act { id: "blog-mysql", action: .Remove })
     assert s.containers.len() == 10u64 && s.selected is .None
 }
 
 test "arrows skip project headers and stop at the ends" {
     let s = sample_state(0u64)
     send(mut s, .Step(1i64))
-    assert s.selected == .Some(0u64)
+    assert s.selected == .Some("loja-web")
     send(mut s, .Step(-1i64))
-    assert s.selected == .Some(0u64)
+    assert s.selected == .Some("loja-web")
     for _ in 0..5 { send(mut s, .Step(1i64)) }
-    assert s.selected == .Some(5u64)
+    assert s.selected == .Some("blog-wordpress")
 }
 
 test "scrolling stays inside the list and draws only the visible rows" {
@@ -92,12 +108,12 @@ test "clicking a row opens its details and the button stops it" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let row = ui.key("root").child("main").child("body").child("rows").index(1).child("line")
-    w.input_with(mut s, .Activate { id: row }, draw, on)
-    assert s.selected == .Some(0u64)
+    w.input_with(mut s, .Activate { id: row }, draw, step)
+    assert s.selected == .Some("loja-web")
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Tick { now_ns: 1000000000u64 }, draw, on)
+    w.input_with(mut s, .Tick { now_ns: 1000000000u64 }, draw, step)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Activate { id: ui.key("root").child("detail").child("actions").child("run") }, draw, on)
+    w.input_with(mut s, .Activate { id: ui.key("root").child("detail").child("actions").child("run") }, draw, step)
     assert s.containers[0].status is .Stopped
 }
 
@@ -106,12 +122,12 @@ test "the mouse reaches the rows and the wheel moves the list" {
     let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Wheel { x: 500.0, y: 400.0, dy: 40.0 }, draw, on)
+    w.input_with(mut s, .Wheel { x: 500.0, y: 400.0, dy: 40.0 }, draw, step)
     assert s.scroll == 40.0
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Down { x: 500.0, y: 230.0 }, draw, on)
-    w.input_with(mut s, .Up { x: 500.0, y: 230.0 }, draw, on)
-    assert s.selected == .Some(1u64)
+    w.input_with(mut s, .Down { x: 500.0, y: 230.0 }, draw, step)
+    w.input_with(mut s, .Up { x: 500.0, y: 230.0 }, draw, step)
+    assert s.selected == .Some("loja-api")
 }
 
 test "the search shortcut points at the real field" {
@@ -120,4 +136,89 @@ test "the search shortcut points at the real field" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     assert w.a11y.node(search_id()) is .Some(_)
+}
+
+test "the live list is grouped by project with loose containers last" {
+    let s = live()
+    assert s.link is .Online
+    assert s.projects.len() == 2u64 && s.projects[0].name == "loja" && s.projects[1].name == NO_PROJECT
+    assert s.containers[0].id == "a" && s.containers[2].id == "c"
+}
+
+test "a refresh keeps the selection, the closed projects and the last numbers" {
+    let s = live()
+    send(mut s, .Pick("b"))
+    send(mut s, .Measured([Reading { id: "b", cpu: .Some(5.0), memory_mb: 10.0 }]))
+    send(mut s, .ToggleProject(1u64))
+    send(mut s, .Loaded([found("0", "aaa", .Running), found("b", "loja", .Running), found("c", "", .Stopped)]))
+    assert s.selected == .Some("b") && s.containers[1].cpu == .Some(5.0) && s.history.len() == 1u64
+    assert !s.projects[2].open && s.projects[1].open
+    send(mut s, .Loaded([found("c", "", .Stopped)]))
+    assert s.selected is .None && s.history.len() == 0u64
+}
+
+test "an action goes out once and waits for the next list" {
+    let s = live()
+    send(mut s, .Act { id: "a", action: .Stop })
+    send(mut s, .Act { id: "a", action: .Stop })
+    assert s.outbox.len() == 1u64 && s.containers[0].busy
+    send(mut s, .Loaded([found("a", "loja", .Running)]))
+    assert s.containers[0].busy
+    send(mut s, .Acted { id: "a", error: "" })
+    assert s.containers[0].busy
+    send(mut s, .Loaded([found("a", "loja", .Stopped)]))
+    assert !s.containers[0].busy && s.containers[0].status is .Stopped
+}
+
+test "a refused action frees the container and shows why" {
+    let s = live()
+    send(mut s, .Act { id: "a", action: .Stop })
+    send(mut s, .Acted { id: "a", error: "porta em uso" })
+    assert !s.containers[0].busy && s.alert == "porta em uso"
+    send(mut s, .CloseAlert)
+    assert s.alert == ""
+}
+
+test "without docker nothing is sent and nothing is watched" {
+    let s = live()
+    send(mut s, .Act { id: "a", action: .Stop })
+    send(mut s, .Lost("caiu"))
+    assert s.outbox.len() == 0u64 && s.pending.len() == 0u64 && s.watched().len() == 0u64
+    send(mut s, .Act { id: "a", action: .Stop })
+    assert s.outbox.len() == 0u64
+}
+
+test "only visible running containers are measured" {
+    let s = State.new([], [])
+    let many: Vec<docker_api.Container> = []
+    for i in 0..5000 { many.push(found("id-${i}", "loja", .Running)) }
+    send(mut s, .Loaded(move many))
+    assert s.watched().len() > 0u64 && s.watched().len() <= 18u64
+    send(mut s, .Go(.Images))
+    assert s.watched().len() == 0u64
+}
+
+test "the history keeps a fixed size" {
+    let s = live()
+    send(mut s, .Pick("a"))
+    for _ in 0..100 { send(mut s, .Measured([Reading { id: "a", cpu: .Some(1.0), memory_mb: 1.0 }])) }
+    assert s.history.len() == HISTORY
+}
+
+test "list refreshes are spaced out" {
+    assert !list_due(false, true, 9000u64)
+    assert !list_due(true, true, 500u64) && list_due(true, true, 1000u64)
+    assert !list_due(true, false, 2000u64) && list_due(true, false, 3000u64)
+    assert next_retry(1000u64) == 2000u64 && next_retry(12000u64) == MAX_RETRY_MS
+}
+
+test "every connection state draws" {
+    let sh = ui.FakeShell {}
+    for link in [Link.Connecting, Link.Offline { reason: "caiu" }, Link.Online] {
+        let s = State.new([], [])
+        s.link = link.clone()
+        let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert w.a11y.node(ui.key("root").child("main").child("notice").child("title")) is .Some(_)
+    }
 }

@@ -1,0 +1,161 @@
+namespace app
+
+const WAKE_EVENT: u64 = 0x5001u64
+const NANOS_PER_MS: u64 = 1000000u64
+const SLICE_MS: u64 = 200u64
+const FIRST_RETRY_MS: u64 = 1000u64
+const MAX_RETRY_MS: u64 = 15000u64
+const LIST_GAP_MS: u64 = 1000u64
+const LIST_MAX_WAIT_MS: u64 = 3000u64
+const STATS_MS: u64 = 2000u64
+const INBOX: u64 = 64u64
+const ORDERS: u64 = 64u64
+
+priv shareable extern service WakeSys {
+    fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+struct Order { id: str, action: docker_api.Action }
+
+struct Hub {
+    inbox: std.sync.Channel<Msg>
+    orders: std.sync.Channel<Order>
+    watched: std.sync.Mutex<Vec<str>>
+    host: std.sync.Atomic<u64>
+    quit: std.sync.Atomic<u32>
+    refresh: std.sync.Atomic<u32>
+}
+
+fn Hub.new() -> Hub {
+    Hub {
+        inbox: std.sync.Channel.new<Msg>(INBOX)
+        orders: std.sync.Channel.new<Order>(ORDERS)
+        watched: std.sync.Mutex.new<Vec<str>>([])
+        host: std.sync.Atomic.new<u64>(0u64)
+        quit: std.sync.Atomic.new<u32>(0u32)
+        refresh: std.sync.Atomic.new<u32>(0u32)
+    }
+}
+
+fn Hub.stopping(h: Hub) -> bool { h.quit.load(.Acquire) != 0u32 }
+
+fn Hub.stop(h: Hub) {
+    h.quit.store(1u32, .Release)
+    h.orders.close()
+    h.inbox.close()
+}
+
+fn Hub.release(move h: Hub) {
+    let Hub { inbox, orders, watched, host: _, quit: _, refresh: _ } = move h
+    inbox.release()
+    orders.release()
+    let _ = watched.into_inner()
+}
+
+fn Hub.tell(h: Hub, move msg: Msg) needs { WakeSys } {
+    let _ = h.inbox.send(move msg)
+    let host = h.host.load(.Acquire)
+    if host != 0u64 { let _ = WakeSys.post_event(host, WAKE_EVENT, 0u64, 0i64, 0i64) }
+}
+
+fn Hub.rest(h: Hub, ms: u64) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * NANOS_PER_MS
+    while !h.stopping() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(SLICE_MS.to_i64())) }
+}
+
+priv fn list_due(dirty: bool, quiet: bool, since_ms: u64) -> bool {
+    dirty && since_ms >= (if quiet { LIST_GAP_MS } else { LIST_MAX_WAIT_MS })
+}
+
+fn next_retry(ms: u64) -> u64 { std.num.min(ms * 2u64, MAX_RETRY_MS) }
+
+priv fn follow(h: Hub, at: transport.Endpoint, mut retry_ms: u64) needs { docker_api.Io, WakeSys } fails { docker_api.ApiError } {
+    let events = docker_api.Events.open(at, h.quit)?
+    defer events.close()
+    let dirty = false
+    h.tell(.Loaded(docker_api.list(at, h.quit)?))
+    retry_ms = FIRST_RETRY_MS
+    let listed = std.sys.Clock.now()
+    while !h.stopping() {
+        let tick = events.wait()?
+        if tick is .Ended { return }
+        if tick is .Changed || h.refresh.swap(0u32, .AcqRel) != 0u32 { dirty = true }
+        if list_due(dirty, tick is .Quiet, (std.sys.Clock.now() - listed) / NANOS_PER_MS) {
+            dirty = false
+            h.tell(.Loaded(docker_api.list(at, h.quit)?))
+            listed = std.sys.Clock.now()
+        }
+    }
+}
+
+priv fn connect(h: Hub, look: docker_api.Lookup, mut retry_ms: u64) needs { docker_api.Io, std.sys.Fs, WakeSys } fails { docker_api.ApiError } {
+    follow(h, docker_api.locate(look)?, mut retry_ms)?
+}
+
+priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.Io, std.sys.Fs } fails { docker_api.ApiError } {
+    docker_api.act(docker_api.locate(look)?, order.id, order.action, h.quit)?
+}
+
+fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
+    let retry_ms = FIRST_RETRY_MS
+    while !h.stopping() {
+        let reason: str = match try connect(h, look, mut retry_ms) {
+            .Ok(_) => "A conexão com o Docker caiu."
+            .Err(e) => e.text()
+        }
+        if h.stopping() { return }
+        h.tell(.Lost(reason))
+        h.rest(retry_ms)
+        retry_ms = next_retry(retry_ms)
+    }
+}
+
+fn run_orders(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
+    loop {
+        let order = match try { h.orders.recv()? } {
+            .Ok(next) => next
+            .Err(_) => return
+        }
+        let error: str = match try obey(h, look, order) {
+            .Ok(_) => ""
+            .Err(e) => e.text()
+        }
+        h.refresh.store(1u32, .Release)
+        h.tell(.Acted { id: order.id.clone(), error })
+    }
+}
+
+priv fn measure(h: Hub, look: docker_api.Lookup, ids: Vec<str>, before: Map<str, docker_api.Usage>, mut now: Map<str, docker_api.Usage>) -> Vec<Reading> needs { docker_api.Io, std.sys.Fs } {
+    let out: Vec<Reading> = []
+    let at = match try docker_api.locate(look) {
+        .Ok(found) => found
+        .Err(_) => return out
+    }
+    for id in ids {
+        match try docker_api.usage(at, id, h.quit) {
+            .Ok(u) => {
+                let cpu: Option<f32> = match try before.get(id) {
+                    .Ok(old) => .Some(u.cpu_percent(old))
+                    .Err(_) => .None
+                }
+                out.push(Reading { id: id.clone(), cpu, memory_mb: megabytes_of(u.memory) })
+                let _ = now.put(id.clone(), u)
+            }
+            .Err(e) => if !(e is .Refused { .. }) { break }
+        }
+    }
+    out
+}
+
+fn run_stats(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
+    let before: Map<str, docker_api.Usage> = Map.new<str, docker_api.Usage>()
+    while !h.stopping() {
+        let ids = h.watched.with(|mut w| w.clone())
+        let now: Map<str, docker_api.Usage> = Map.new<str, docker_api.Usage>()
+        let readings = measure(h, look, ids, before, mut now)
+        let fresh = readings.len() > 0u64 && before.len() == 0u64
+        before = move now
+        if readings.len() > 0u64 { h.tell(.Measured(move readings)) }
+        h.rest(if fresh { STATS_MS / 2u64 } else { STATS_MS })
+    }
+}

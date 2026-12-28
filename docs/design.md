@@ -71,12 +71,24 @@ Windows 11, placa Intel, mediana de 3 aberturas, com dados de exemplo.
 | 1.000 | 79 MB | 712 ms |
 | 10.000 | 81 MB | 709 ms |
 
+Com o Docker ligado e 91 containers: 85 MB, 797 ms para abrir (mediana de 6) e 0,3% de um núcleo com a tela parada.
+
 A meta de 100 MB foi atingida. A de 500 ms para abrir, não.
+
+## Dados
+
+- A lista vem inteira uma vez. Depois, só quando o Docker avisa que algo mudou, no máximo uma vez por segundo.
+- CPU e memória são lidas a cada 2 segundos, só dos containers rodando que aparecem na tela e do que está aberto ao lado.
+- Um botão apertado vira "Aguarde…" até o Docker confirmar. Se ele recusar, o motivo aparece num aviso.
+- Remover só aparece com o container parado, pede confirmação, não força e não apaga volumes.
+- Sem Docker, o app tenta de novo sozinho, com espera de 1 a 15 segundos.
+- O app só aceita Docker local. Endereços `tcp://` e `ssh://` são recusados.
+- `app demo 1000` abre com dados de exemplo e mais 1.000 containers inventados.
 
 ## Falta
 
-- Ligar a tela ao Docker. Hoje os dados são de exemplo e os botões só mudam a tela.
 - Logs, terminal, imagens, volumes, redes e ajustes.
 - Arrastar a barra de rolagem.
-- Guardar o tema escolhido e trocar também a cor da barra de título.
+- Guardar o tema escolhido.
+- Parar as medições com a janela minimizada.
 - Testar com leitor de tela.

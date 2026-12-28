@@ -1,0 +1,54 @@
+namespace docker_api
+
+const DEFAULT_PIPE: str = r"\\.\pipe\docker_engine"
+const DEFAULT_SOCKET: str = "/var/run/docker.sock"
+
+@derive(std.Json) struct ConfigWire { @std.Json(default: true) currentContext: str }
+
+@derive(std.Json) struct HostWire { @std.Json(default: true) Host: str }
+
+@derive(std.Json) struct EndpointsWire { @std.Json(default: true) docker: Option<HostWire> }
+
+@derive(std.Json) struct ContextWire { @std.Json(default: true) Endpoints: Option<EndpointsWire> }
+
+pub struct Lookup { pub host: str, pub context: str, pub folder: str }
+
+fn default_endpoint() -> transport.Endpoint {
+    if std.os.target() is .Windows { .Pipe { path: DEFAULT_PIPE } } else { .Socket { path: DEFAULT_SOCKET } }
+}
+
+pub fn Lookup.from_env() -> Lookup needs { std.sys.Env } {
+    let home = std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? ""
+    Lookup {
+        host: std.sys.Env.var("DOCKER_HOST") ?? ""
+        context: std.sys.Env.var("DOCKER_CONTEXT") ?? ""
+        folder: std.sys.Env.var("DOCKER_CONFIG") ?? std.path.join(home, ".docker")
+    }
+}
+
+fn context_folder(name: str) -> str { std.enc.hex_32(std.crypto.sha256(name)) }
+
+fn config_context(json: str) -> str { match try std.json.decode<ConfigWire>(json) { .Ok(c) => c.currentContext, .Err(_) => "" } }
+
+fn context_host(json: str) -> str {
+    let wire = try std.json.decode<ContextWire>(json)
+    if wire is .Ok(c) && c.Endpoints is .Some(e) && e.docker is .Some(d) { d.Host.clone() } else { "" }
+}
+
+priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+pub fn locate(l: Lookup) -> transport.Endpoint needs { std.sys.Fs } fails { ApiError } {
+    let host = l.host.clone()
+    if host == "" {
+        let name = if l.context == "" { config_context(read_or_empty(std.path.join(l.folder, "config.json"))) } else { l.context.clone() }
+        if name == "" || name == "default" { return default_endpoint() }
+        let meta = std.path.join(std.path.join(std.path.join(l.folder, "contexts"), "meta"), std.path.join(context_folder(name), "meta.json"))
+        host = context_host(read_or_empty(meta))
+    }
+    match transport.Endpoint.parse(host) {
+        .Some(at) => at
+        .None => fail ApiError.Offline { reason: "O Docker escolhido não fica neste computador. O Blooder só fala com o Docker local." }
+    }
+}

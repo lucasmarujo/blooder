@@ -3,8 +3,11 @@ Package {
     version: "0.0.1"
     entry: "app.main"
     windows: Windows { icon: "blooder.ico", product: "Blooder" }
-    ffi: Ffi { symbols: ["SetEnvironmentVariableA"] }
+    ffi: Ffi { symbols: ["SetEnvironmentVariableA", "blood_ui_post_event"] }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "docker_api", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "transport", allow_ffi: true }
     ]
 }

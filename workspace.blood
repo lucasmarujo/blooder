@@ -1,5 +1,5 @@
 Workspace {
-    members: ["pkg/app", "pkg/transport", "spikes/docker", "spikes/unix", "spikes/window"]
+    members: ["pkg/app", "pkg/docker_api", "pkg/transport", "spikes/docker", "spikes/unix", "spikes/window"]
     toolchain: "0.0.26"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

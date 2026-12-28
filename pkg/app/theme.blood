@@ -32,10 +32,11 @@ pub fn Palette.of(dark: bool) -> Palette {
     }
 }
 
-fn Palette.status(p: Palette, s: Status) -> ui.Color {
+fn Palette.status(p: Palette, s: docker_api.Status) -> ui.Color {
     match s {
         .Running => p.ok
         .Restarting => p.warn
+        .Paused => p.info
         .Stopped => p.muted
         .Failed => p.danger
     }

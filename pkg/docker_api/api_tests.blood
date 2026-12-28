@@ -1,0 +1,65 @@
+namespace docker_api
+
+const LIST: str = r#"[
+{"Id":"aaaaaaaaaaaabbbb","Names":["/loja-web"],"Image":"nginx:1","State":"running","Status":"Up 2 hours","Ports":[{"IP":"0.0.0.0","PrivatePort":80,"PublicPort":8080,"Type":"tcp"},{"IP":"::","PrivatePort":80,"PublicPort":8080,"Type":"tcp"},{"PrivatePort":443,"Type":"tcp"}],"Labels":{"com.docker.compose.project":"loja","outra":"x"},"Mounts":[{"a":[1]}]},
+{"Id":"ccccccccccccdddd","Names":null,"Image":"sha256:0123456789abcdef","State":"exited","Status":"Exited (1) 3 days ago","Ports":null,"Labels":null}
+]"#
+
+test "the list keeps names, public ports and the compose project" {
+    let list = parse_containers(LIST)?
+    assert list.len() == 2u64
+    assert list[0].name == "loja-web" && list[0].project == "loja" && list[0].ports == "8080:80"
+    assert list[0].status is .Running
+    assert list[1].name == "cccccccccccc" && list[1].image == "0123456789ab" && list[1].project == "" && list[1].ports == ""
+    assert list[1].status is .Failed
+}
+
+test "an empty list is fine and a broken one is refused" {
+    assert parse_containers("[]")?.len() == 0u64
+    assert (try parse_containers("[{")) is .Err(_)
+}
+
+test "stopping on purpose is not a failure" {
+    assert status_of("exited", "Exited (0) 1 hour ago") is .Stopped
+    assert status_of("exited", "Exited (137) 1 hour ago") is .Stopped
+    assert status_of("exited", "Exited (143) 1 hour ago") is .Stopped
+    assert status_of("exited", "Exited (1) 1 hour ago") is .Failed
+    assert status_of("created", "Created") is .Stopped
+    assert status_of("paused", "Up 1 hour (Paused)") is .Paused
+    assert status_of("dead", "Dead") is .Failed
+}
+
+test "memory leaves the file cache out and cpu compares two readings" {
+    let first = parse_usage(r#"{"cpu_stats":{"cpu_usage":{"total_usage":100},"system_cpu_usage":1000,"online_cpus":4},"memory_stats":{"usage":500,"stats":{"inactive_file":200}}}"#)?
+    let second = parse_usage(r#"{"cpu_stats":{"cpu_usage":{"total_usage":200},"system_cpu_usage":2000,"online_cpus":4},"memory_stats":{"usage":500,"stats":{"inactive_file":200}}}"#)?
+    assert first.memory == 300u64
+    assert std.f32.abs(second.cpu_percent(first) - 40.0) < 0.01
+    assert first.cpu_percent(second) == 0.0
+    assert parse_usage(r#"{"cpu_stats":{},"memory_stats":{}}"#)?.memory == 0u64
+}
+
+test "actions call the right address and removing never forces" {
+    assert action_call("abc", .Stop) == ("POST", "/containers/abc/stop")
+    assert action_call("abc", .Remove) == ("DELETE", "/containers/abc")
+}
+
+test "the head ends after the blank line" {
+    assert head_end(b"HTTP/1.1 200 OK\r\n\r\nx") == .Some(19u64)
+    assert head_end(b"HTTP/1.1 200 OK\r\n") is .None
+}
+
+test "the context folder is the sha256 of its name" {
+    assert context_folder("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "the chosen context decides the address" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/contexts/meta/${context_folder("local")}")?
+        std.sys.write_text("/d/config.json", r#"{"currentContext":"local","auths":{}}"#)?
+        std.sys.write_text("/d/contexts/meta/${context_folder("local")}/meta.json", r#"{"Name":"local","Endpoints":{"docker":{"Host":"unix:///tmp/d.sock","SkipTLSVerify":false}}}"#)?
+        assert locate(Lookup { host: "", context: "", folder: "/d" })? == transport.Endpoint.Socket { path: "/tmp/d.sock" }
+        assert locate(Lookup { host: "", context: "default", folder: "/d" })? == default_endpoint()
+        assert locate(Lookup { host: "", context: "", folder: "/vazio" })? == default_endpoint()
+        assert (try locate(Lookup { host: "tcp://10.0.0.1:2375", context: "", folder: "/d" })) is .Err(_)
+    }
+}
