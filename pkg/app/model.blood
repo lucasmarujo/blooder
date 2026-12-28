@@ -32,7 +32,7 @@ pub struct Container {
     busy: bool = false
 }
 
-pub struct Project { name: str, open: bool = true, total: u64 = 0u64, running: u64 = 0u64 }
+pub struct Project { name: str, open: bool = true, total: u64 = 0u64, running: u64 = 0u64, files: str = "", folder: str = "" }
 
 pub enum Msg {
     Go(Screen)
@@ -69,6 +69,17 @@ pub enum Msg {
     AskPrune(docker_api.Prune)
     Prune(docker_api.Prune)
     Freed(u64)
+    ShellEvent(ui.InputEvent)
+    ShellOut { round: u64, bytes: Vec<u8> }
+    ShellEnd { round: u64, error: str }
+    ShellSize(ui.Size)
+    ShellPaste(str)
+    ShellTick(u64)
+    ShellWake
+    AskDown(str)
+    Compose { name: str, action: docker_api.ComposeAction }
+    OpenCompose
+    Composed { name: str, error: str }
     ToggleProject(u64)
     SetFilter(Filter)
     Typed { field: Field, text: str }
@@ -106,6 +117,10 @@ pub struct State {
     disk_busy: bool = false
     ask_prune: Option<docker_api.Prune> = .None
     clipboard: str = ""
+    hidden: bool = false
+    ask_down: str = ""
+    composing: Vec<str> = []
+    shell: ShellView = ShellView {}
     confirm_remove: bool = false
     screen: Screen = .Containers
     filter: Filter = .All
@@ -264,6 +279,7 @@ priv fn State.select(mut s: State, id: str) {
         s.revealed.clear()
         s.detail = .None
         s.logs.restart()
+        s.close_shell()
         if s.link is .Online { s.outbox.push(.Detail(id.clone())) }
     }
     s.selected = .Some(id.clone())
@@ -274,7 +290,7 @@ fn State.is_listing(s: State) -> bool { s.link is .Demo || s.link is .Online }
 
 fn State.watched(s: State) -> Vec<str> {
     let out: Vec<str> = []
-    if !(s.link is .Online) || !(s.screen is .Containers) { return out }
+    if s.hidden || !(s.link is .Online) || !(s.screen is .Containers) { return out }
     let at = s.window(s.view_h)
     for ix in at.first..at.end {
         if s.rows[ix] is .Item { at: i } && s.containers[i].status is .Running { out.push(s.containers[i].id.clone()) }
@@ -288,7 +304,7 @@ fn State.back(mut s: State) {
         if s.page.asking { s.page.asking = false } else { s.page.selected = .None }
         return
     }
-    if s.confirm_remove { s.confirm_remove = false } else if !(s.tab is .Summary) { s.tab = .Summary } else { s.selected = .None }
+    if s.confirm_remove { s.confirm_remove = false } else if !(s.tab is .Summary) { s.tab = .Summary } else { s.selected = .None; s.close_shell() }
 }
 
 priv fn by_project(a: docker_api.Container, b: docker_api.Container) -> std.Ordering {
@@ -310,7 +326,7 @@ priv fn State.load(mut s: State, move list: Vec<docker_api.Container>) {
     for c in list {
         let project = if c.project == "" { NO_PROJECT } else { c.project }
         if projects.len() == 0u64 || projects[projects.len() - 1u64].name != project {
-            projects.push(Project { name: project.clone(), open: !closed.contains(project) })
+            projects.push(Project { name: project.clone(), open: !closed.contains(project), files: c.files.clone(), folder: c.folder.clone() })
         }
         let next = Container { id: c.id.clone(), name: c.name.clone(), image: c.image.clone(), ports: c.ports.clone(), project: projects.len() - 1u64, status: c.status, busy: s.is_pending(c.id) }
         if c.status is .Running && (try old.get(c.id)) is .Ok(i) {
@@ -322,7 +338,7 @@ priv fn State.load(mut s: State, move list: Vec<docker_api.Container>) {
     s.projects = move projects
     s.containers = move containers
     s.link = .Online
-    if s.open_at() is .None { s.selected = .None; s.confirm_remove = false; s.history.clear(); s.tab = .Summary }
+    if s.open_at() is .None { s.selected = .None; s.confirm_remove = false; s.history.clear(); s.tab = .Summary; s.close_shell() }
     if s.open_at() is .Some(i) && s.selected is .Some(id) {
         let runs = s.containers[i].status is .Running
         if runs && !was_running { s.logs.restart() }
@@ -386,6 +402,8 @@ priv fn State.lose(mut s: State, move reason: str) {
     s.confirm_remove = false
     s.alert = ""
     s.pull = .None
+    s.composing = []
+    s.close_shell()
     s.disk_busy = false
     s.page = Page {}
     for i in 0..s.containers.len() { s.containers[i].busy = false }
@@ -409,7 +427,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Act { id, action } => s.act(id, action)
         .AskRemove => if s.screen is .Containers { s.confirm_remove = true } else { s.page.asking = true }
-        .CancelRemove => { s.confirm_remove = false; s.page.asking = false; s.ask_prune = .None }
+        .CancelRemove => { s.confirm_remove = false; s.page.asking = false; s.ask_prune = .None; s.ask_down = "" }
         .ToggleProject(p) => {
             s.projects[p].open = !s.projects[p].open
             s.rebuild()
@@ -425,13 +443,30 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.view_h = view_h
             s.scroll = s.clamped(s.clamped(s.scroll, view_h) + dy, view_h)
         }
-        .ToggleTheme => s.dark = !s.dark
+        .ToggleTheme => { s.dark = !s.dark; s.theme_shell(); s.outbox.push(.Save(Prefs { claro: !s.dark })) }
         .Loaded(list) => s.load(move list)
         .Measured(readings) => s.measure(readings)
         .Lost(reason) => s.lose(move reason)
         .Acted { id, error } => s.finish(id, error)
         .CloseAlert => { s.alert = ""; s.note = "" }
-        .Show(tab) => s.tab = tab
+        .Show(tab) => {
+            s.tab = tab
+            if tab is .Terminal { s.open_shell(mut cmds) }
+        }
+        .ShellEvent(e) => if s.shell_event(e) is .Some(input) { s.shell_input(input, mut cmds) }
+        .ShellOut { round, bytes } => if round == s.shell.round { s.shell_output(bytes.view_of(), mut cmds) }
+        .ShellEnd { round, error } => if round == s.shell.round && s.shell.panes.len() > 0u64 { s.shell.ended = true; s.alert = move error }
+        .ShellSize(size) => s.resize_shell(size, mut cmds)
+        .ShellPaste(text) => s.shell_input(.Paste(text), mut cmds)
+        .ShellTick(now) => s.shell_tick(now, mut cmds)
+        .ShellWake => s.shell.waking = false
+        .AskDown(name) => s.ask_down = move name
+        .Compose { name, action } => s.compose(name, action)
+        .OpenCompose => s.open_compose()
+        .Composed { name, error } => {
+            s.composing = [n.clone() for n in s.composing if n != name]
+            if error != "" { s.alert = move error } else { s.note = "Projeto atualizado." }
+        }
         .Detailed(d) => if s.selected == .Some(d.id.clone()) { s.detail = .Some(move d) }
         .Reveal(name) => if s.revealed.contains(name) { s.revealed = [n.clone() for n in s.revealed if n != name] } else { s.revealed.push(move name) }
         .Logged { id, round, lines } => if s.selected == .Some(id) && round == s.logs.round { s.logs.add(move lines) }

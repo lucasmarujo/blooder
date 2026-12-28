@@ -14,6 +14,7 @@ const PAD: f32 = 24.0
 const CONTROL: f32 = 32.0
 const MIN_NAME_W: f32 = 150.0
 const ALERT_H: f32 = 48.0
+const COMPOSE_MIN_W: f32 = 800.0
 
 fn search_id() -> ui.Id { ui.key("root").child("main").child("header").child("tools").child("search-box").child("search") }
 
@@ -171,7 +172,16 @@ fn search_box(mut v: ui.View<Msg>, hint: str, s: State, p: Palette) {
     }
 }
 
-fn header(mut v: ui.View<Msg>, s: State, p: Palette) {
+fn compose_box(mut v: ui.View<Msg>, s: State, p: Palette) {
+    if s.composing.contains("") {
+        label(mut v, "wait", "Ligando o projeto…", 13.0, ui.FACE_MEDIUM, p.warn)
+        return
+    }
+    input(mut v, "compose", "Caminho do compose.yaml", s.form.compose, .Fixed { pt: 230.0 }, .Compose, p)
+    text_button(mut v, "compose-go", "Ligar projeto", p.raised, p.text, .Hug, .OpenCompose)
+}
+
+fn header(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     let st = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 12.0 } })
     v.col("header", ui.Box { h: .Fixed { pt: HEADER_H }, gap: 14.0, style: st }) { mut v =>
         let running = s.running()
@@ -179,6 +189,8 @@ fn header(mut v: ui.View<Msg>, s: State, p: Palette) {
             label(mut v, "title", "Containers", 24.0, ui.FACE_SEMIBOLD, p.text)
             v.describe_heading()
             if s.is_listing() { label(mut v, "summary", "${running} rodando, ${s.containers.len() - running} parados", 13.0, ui.FACE_REGULAR, p.muted) }
+            v.space()
+            if s.link is .Online && w >= COMPOSE_MIN_W { compose_box(mut v, s, p) }
         }
         v.row("tools", ui.Box { gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
             search_box(mut v, "Buscar por nome, imagem ou projeto", s, p)
@@ -231,6 +243,22 @@ fn status_mark(mut v: ui.View<Msg>, st: docker_api.Status, busy: bool, w: ui.Siz
     }
 }
 
+fn project_tools(mut v: ui.View<Msg>, project: Project, s: State, p: Palette) {
+    let name = project.name.clone()
+    if s.composing.contains(name) {
+        label(mut v, "wait", "Aguarde…", 12.0, ui.FACE_MEDIUM, p.warn)
+        return
+    }
+    if s.ask_down == name {
+        text_button(mut v, "cancel", "Cancelar", p.raised, p.text, .Hug, .CancelRemove)
+        text_button(mut v, "down", "Apagar containers", ui.Color.over_srgb(p.bg, p.danger, 0.16), p.danger, .Hug, .Compose { name, action: .Down })
+        return
+    }
+    if project.running < project.total { icon_button(mut v, "up", "Ligar o projeto $name", .Play, p.ok, p, .Compose { name: name.clone(), action: .Up }) }
+    if project.running > 0u64 { icon_button(mut v, "stop", "Parar o projeto $name", .Square, p.muted, p, .Compose { name: name.clone(), action: .Stop }) }
+    icon_button(mut v, "ask-down", "Derrubar o projeto $name", .Trash, p.muted, p, .AskDown(name))
+}
+
 fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
     let project = s.projects[at]
     let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 6.0, top: 8.0, right: PAD, bottom: 0.0 }, hover_bg: .Some(p.wash(0.03)) })
@@ -241,6 +269,8 @@ fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
         icon(mut v, "chevron", if project.open { .ChevronDown } else { .ChevronRight }, 14.0, p.muted)
         label(mut v, "name", project.name, 13.0, ui.FACE_SEMIBOLD, p.text)
         label(mut v, "count", "${project.running} de ${project.total} rodando", 12.0, ui.FACE_REGULAR, p.muted)
+        v.space()
+        if s.link is .Online && project.name != NO_PROJECT { project_tools(mut v, project, s, p) }
     }
 }
 
@@ -351,7 +381,7 @@ fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
 }
 
 fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
-    header(mut v, s, p)
+    header(mut v, s, w, p)
     if offline(mut v, s, p) { return }
     banner(mut v, s, w, p)
     let cols = Columns.fit(w)
@@ -459,6 +489,7 @@ fn detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
         }
         v.row("open", ui.Box { h: .Fixed { pt: CONTROL }, gap: 8.0 }) { mut v =>
             text_button(mut v, "logs", "Ver logs", p.raised, p.text, .Fill, .Show(.Logs))
+            text_button(mut v, "terminal", "Terminal", p.raised, p.text, .Fill, .Show(.Terminal))
             text_button(mut v, "details", "Detalhes", p.raised, p.text, .Fill, .Show(.Details))
         }
         if live {

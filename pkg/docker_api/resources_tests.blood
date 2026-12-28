@@ -79,3 +79,8 @@ test "published ports stay on this computer" {
     assert body.contains("127.0.0.1") && body.contains("80/tcp") && body.contains("8080")
     assert !create_body("nginx", 0u16, 0u16).contains("tcp")
 }
+
+test "a shell asks for a terminal and never puts user text in the command" {
+    let body = exec_body()
+    assert body.contains("\"Tty\":true") && body.contains("exec bash || exec sh") && body.contains(TERM)
+}

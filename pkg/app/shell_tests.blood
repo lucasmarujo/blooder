@@ -1,0 +1,81 @@
+namespace app
+
+priv fn with_shell() -> State {
+    let s = live()
+    send(mut s, .ShellSize(ui.Size { w: 700.0, h: 500.0 }))
+    send(mut s, .Pick("a"))
+    send(mut s, .Show(.Terminal))
+    s
+}
+
+priv fn event(move kind: ui.InputKind, mods: ui.Mods) -> ui.InputEvent {
+    ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 700.0, h: 500.0 }, mods, time_ns: 0u64 }
+}
+
+priv fn typed(s: State) -> str { std.text.from_utf8_lossy(s.shell.keys.view_of()) }
+
+test "a stopped container gets no terminal" {
+    let s = live()
+    send(mut s, .Pick("c"))
+    send(mut s, .Show(.Terminal))
+    assert s.shell.panes.len() == 0u64 && s.shell_target().0 == ""
+}
+
+test "letters, enter and control c reach the container" {
+    let s = with_shell()
+    assert s.shell_target().0 == "a"
+    s.shell.keys.clear()
+    send(mut s, .ShellEvent(event(.Text { text: "ls" }, ui.Mods {})))
+    send(mut s, .ShellEvent(event(.Key { key: .Space, repeat: false }, ui.Mods {})))
+    send(mut s, .ShellEvent(event(.Key { key: .Enter, repeat: false }, ui.Mods {})))
+    send(mut s, .ShellEvent(event(.Key { key: .Char { ch: 99u32 }, repeat: false }, ui.Mods { ctrl: true })))
+    assert typed(s) == "ls \r\x03"
+}
+
+test "output of an old session is ignored" {
+    let s = with_shell()
+    let round = s.shell.round
+    send(mut s, .ShellEnd { round: round - 1u64, error: "velho" })
+    assert !s.shell.ended && s.alert == ""
+    send(mut s, .ShellEnd { round, error: "" })
+    assert s.shell.ended && s.shell_target().0 == ""
+    send(mut s, .Show(.Terminal))
+    assert !s.shell.ended && s.shell.round == round + 1u64
+}
+
+test "a program in the container cannot write to the clipboard" {
+    let s = with_shell()
+    send(mut s, .ShellOut { round: s.shell.round, bytes: b"\x1b]52;c;c2VncmVkbw==\x07".to_vec() })
+    assert s.clipboard == ""
+}
+
+test "leaving the container closes its terminal and coming back to the tab keeps it" {
+    let s = with_shell()
+    let round = s.shell.round
+    send(mut s, .Show(.Logs))
+    send(mut s, .Show(.Terminal))
+    assert s.shell.round == round && s.shell.panes.len() == 1u64
+    send(mut s, .Pick("b"))
+    assert s.shell.panes.len() == 0u64
+}
+
+test "the terminal follows the window size" {
+    let s = with_shell()
+    let cols = s.shell.cols
+    send(mut s, .ShellSize(ui.Size { w: 350.0, h: 250.0 }))
+    assert s.shell.cols < cols && s.shell.cols > 1u64
+}
+
+test "the terminal draws and takes the keyboard" {
+    let s = with_shell()
+    send(mut s, .ShellOut { round: s.shell.round, bytes: b"ola".to_vec() })
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    s.shell.keys.clear()
+    w.input_with(mut s, .Down { x: 400.0, y: 300.0 }, draw, step)
+    w.input_with(mut s, .Up { x: 400.0, y: 300.0 }, draw, step)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Commit { text: "x" }, draw, step)
+    assert typed(s) == "x"
+}

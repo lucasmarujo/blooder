@@ -1,0 +1,27 @@
+namespace docker_api
+
+const SHELL: str = "command -v bash >/dev/null 2>&1 && exec bash || exec sh"
+const TERM: str = "TERM=xterm-256color"
+
+@derive(std.Json) struct ExecWire { AttachStdin: bool, AttachStdout: bool, AttachStderr: bool, Tty: bool, Env: Vec<str>, Cmd: Vec<str> }
+
+@derive(std.Json, Copy) struct ExecStartWire { Detach: bool, Tty: bool }
+
+fn exec_body() -> str {
+    std.json.encode(ExecWire { AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true, Env: [TERM], Cmd: ["sh", "-c", SHELL] })
+}
+
+pub fn create_shell(at: transport.Endpoint, container: str, quit: std.sync.Atomic<u32>) -> str needs { Io } fails { ApiError } {
+    let reply = exchange(at, "POST", "/containers/$container/exec", exec_body(), READ_MS, quit)?
+    if reply.status != 201u16 { fail refused(reply.status, reply.body) }
+    readable(try std.json.decode<CreatedWire>(std.text.from_utf8_lossy(reply.body)))?.Id
+}
+
+pub fn open_shell(at: transport.Endpoint, exec: str, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
+    Stream.upgrade(at, "/exec/$exec/start", std.json.encode(ExecStartWire { Detach: false, Tty: true }), quit)?
+}
+
+pub fn resize_shell(at: transport.Endpoint, exec: str, rows: u64, cols: u64, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
+    let reply = exchange(at, "POST", "/exec/$exec/resize?h=$rows&w=$cols", "", READ_MS, quit)?
+    if reply.status >= 300u16 { fail refused(reply.status, reply.body) }
+}

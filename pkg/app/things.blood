@@ -5,9 +5,9 @@ const LOG_DROP: u64 = 1000u64
 const LOG_H: f32 = 19.0
 const THING_H: f32 = 52.0
 
-@derive(Copy, Eq, Show) pub enum Field { Search, Logs, Pull, RunName, RunHost, RunPort }
+@derive(Copy, Eq, Show) pub enum Field { Search, Logs, Pull, RunName, RunHost, RunPort, Compose }
 
-@derive(Copy, Eq, Show) pub enum Tab { Summary, Logs, Details }
+@derive(Copy, Eq, Show) pub enum Tab { Summary, Logs, Details, Terminal }
 
 pub struct Thing { id: str, name: str, sub: str, info: str, uses: u64, fixed: bool }
 
@@ -24,7 +24,7 @@ pub struct Page {
 
 pub struct PullView { image: str, status: str, current: u64, total: u64 }
 
-pub struct Form { pull: str = "", name: str = "", host: str = "", port: str = "" }
+pub struct Form { pull: str = "", name: str = "", host: str = "", port: str = "", compose: str = "" }
 
 pub struct LogView {
     lines: Vec<docker_api.LogLine> = []
@@ -207,6 +207,7 @@ fn State.typed(mut s: State, field: Field, move text: str) {
         .RunName => s.form.name = move text
         .RunHost => s.form.host = move text
         .RunPort => s.form.port = move text
+        .Compose => s.form.compose = move text
     }
 }
 
@@ -258,4 +259,25 @@ fn State.pick_thing(mut s: State, name: str) {
     s.form.name = ""
     s.form.host = ""
     s.form.port = ""
+}
+
+fn State.compose(mut s: State, name: str, action: docker_api.ComposeAction) {
+    s.ask_down = ""
+    if !(s.link is .Online) || name == NO_PROJECT || s.composing.contains(name) { return }
+    for p in s.projects {
+        if p.name != name { continue }
+        s.alert = ""
+        s.composing.push(name.clone())
+        s.outbox.push(.Compose { project: docker_api.Compose { name: name.clone(), files: p.files.clone(), folder: p.folder.clone() }, action })
+        return
+    }
+}
+
+fn State.open_compose(mut s: State) {
+    let path = s.form.compose.trim().replace("\"", "")
+    if path == "" || !(s.link is .Online) || s.composing.contains("") { return }
+    s.alert = ""
+    s.composing.push("")
+    s.outbox.push(.Compose { project: docker_api.Compose { name: "", files: path, folder: "" }, action: .Up })
+    s.form.compose = ""
 }

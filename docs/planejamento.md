@@ -186,7 +186,7 @@ Resultados em [`fase-0.md`](fase-0.md).
 
 - [x] Conexão, versão e erros tipados.
 - [x] Containers, imagens, volumes, redes e uso de disco.
-- [ ] Eventos, logs, estatísticas e `exec`.
+- [x] Eventos, logs, estatísticas e `exec`.
 - [x] Comando `blooder status`.
 
 **Pronto quando:** a suíte passa com respostas gravadas e contra um `dockerd` real no Linux.
@@ -196,7 +196,7 @@ Resultados em [`fase-0.md`](fase-0.md).
 - [x] Definir o design e montar a tela de containers com dados de exemplo.
 - [x] Ligar a tela de containers ao Docker (`pkg/docker_api` e `pkg/transport`).
 - [x] Encontrar o motor pelo `docker context`.
-- [ ] Telas de containers, detalhe, imagens, volumes e redes.
+- [x] Telas de containers, detalhe, imagens, volumes e redes.
 - [x] Atualização por eventos e reconexão.
 - [ ] Teclado, leitor de tela, temas claro e escuro.
 

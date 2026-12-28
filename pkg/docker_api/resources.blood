@@ -288,7 +288,7 @@ fn with_tag(image: str) -> str {
     if last.contains(":") || last.contains("@") { image.clone() } else { "$image:latest" }
 }
 
-priv fn readable<T>(move r: Result<T, std.json.Bad>) -> T fails { ApiError } {
+fn readable<T>(move r: Result<T, std.json.Bad>) -> T fails { ApiError } {
     match move r {
         .Ok(value) => value
         .Err(_) => fail ApiError.BadReply

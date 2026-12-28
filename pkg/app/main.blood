@@ -27,6 +27,16 @@ priv fn upload_logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
     }
 }
 
+priv fn measure_cell(sh: ui.Window) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let sample = sh.measure_text("MMMMMMMMMM", SHELL_FONT, ui.FACE_MONO, "")
+    let cell_w = if sample >= 20.0 { sample / 10.0 } else { base.cell_w }
+    match sh.font_metrics(SHELL_FONT, ui.FACE_MONO) {
+        .Some(f) => if f.valid() && f.line_h() >= 8.0 { ui.terminal.CellMetrics { cell_w, cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..base } } else { ui.terminal.CellMetrics { cell_w, ..base } }
+        .None => ui.terminal.CellMetrics { cell_w, ..base }
+    }
+}
+
 priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let kind = ui.app.WindowKind.Standard { initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H }, min: .Some(ui.Size { w: MIN_W, h: MIN_H }) }
     sh.window_with(ui.app.MAIN, "Blooder", ui.app.WindowSpec { kind, theme: if s.dark { .Dark } else { .Light } })
@@ -36,11 +46,12 @@ priv fn refused(order: Order) -> Msg {
     match order {
         .Act { id, .. } => .Acted { id: id.clone(), error: TOO_MANY }
         .Pull(_) => .Pulled(TOO_MANY)
+        .Compose { project, .. } => .Composed { name: project.name.clone(), error: TOO_MANY }
         _ => .Failed(TOO_MANY)
     }
 }
 
-priv fn exchange(h: Hub, mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+priv fn exchange(h: Hub, mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost, std.sys.Clock } {
     while h.inbox.try_recv() is .Ok(msg) { let _ = r.send(mut s, ui.app.MAIN, msg.clone(), on) }
     for order in std.mem.replace(mut s.outbox, []) {
         let sent = if order.is_slow() { h.slow.try_send(order.clone()) } else { h.orders.try_send(order.clone()) }
@@ -52,6 +63,29 @@ priv fn exchange(h: Hub, mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) n
         let text = std.mem.replace(mut s.clipboard, "")
         let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.clipboard_write(text) } }
     }
+    let now = std.sys.Clock.now()
+    s.shell.now = now
+    if r.window(ui.app.MAIN) is .Some(info) {
+        s.hidden = info.w <= 0.0 || info.h <= 0.0
+        let area = s.shell_area(info.w, info.h)
+        if !s.hidden && (area.w != s.shell.size.w || area.h != s.shell.size.h) { let _ = r.send(mut s, ui.app.MAIN, .ShellSize(area), on) }
+    }
+    if s.shell_due(now) { let _ = r.send(mut s, ui.app.MAIN, .ShellTick(now), on) }
+    if s.shell.panes.len() > 0u64 { s.shell.panes[0].mark_presented() }
+    if s.shell.wants_paste {
+        s.shell.wants_paste = false
+        let text = ""
+        let _ = r.with_window(ui.app.MAIN) { mut sh => text = sh.clipboard_read() ?? "" }
+        if text != "" { let _ = r.send(mut s, ui.app.MAIN, .ShellPaste(move text), on) }
+    }
+    let (shell_of, round) = s.shell_target()
+    let keys = std.mem.replace(mut s.shell.keys, [])
+    h.shell.with(|mut w| {
+        if w.round != round || w.id != shell_of { w.id = shell_of.clone(); w.round = round; w.keys = [] }
+        w.rows = s.shell.rows
+        w.cols = s.shell.cols
+        for b in keys { w.keys.push(b) }
+    })
     let ids = s.watched()
     h.watched.with(|mut w| { if w != ids { w = ids.clone() } })
 }
@@ -63,7 +97,7 @@ priv fn run_window(h: Hub, mut s: State) needs { ui.WindowHost, std.tasks.Tasks,
     r.set_idle_wait_ms(0u64)
     while r.next(mut s, shell, |_id, st, mut v| draw(st, mut v), on) {
         if h.host.load(.Relaxed) == 0u64 {
-            let _ = r.with_window(ui.app.MAIN) { mut sh => s.logo = upload_logo(mut sh) }
+            let _ = r.with_window(ui.app.MAIN) { mut sh => { s.logo = upload_logo(mut sh); s.shell.metrics = measure_cell(sh) } }
             h.host.store(r.window_handle(ui.app.MAIN), .Release)
             if !shares_thread { r.set_idle_wait_ms(IDLE_MS) }
             r.wake_now()
@@ -80,12 +114,13 @@ pub fn main() -> u8 {
         let demo = args.len() > 0u64 && args[0] == DEMO
         let extra = if args.len() > 1u64 { std.num.parse_u64(args[1]) ?? 0u64 } else { 0u64 }
         let state = if demo { sample_state(extra) } else { State.new([], []) }
-        let hub = Hub.new()
+        let hub = Hub.new(prefs_folder())
         defer hub.release()
         if demo {
             run_window(hub, mut state)
             return 0u8
         }
+        state.dark = !load_prefs(hub.prefs).claro
         let look = docker_api.Lookup.from_env()
         scope {
             let link = fork { run_link(hub, look) }
@@ -94,6 +129,7 @@ pub fn main() -> u8 {
             let more_orders = fork { run_orders(hub, look, false) }
             let slow_orders = fork { run_orders(hub, look, true) }
             let logs = fork { run_logs(hub, look) }
+            let terminal = fork { run_shell(hub, look) }
             run_window(hub, mut state)
             hub.stop()
             std.tasks.Task.join_ok(move link)
@@ -102,6 +138,7 @@ pub fn main() -> u8 {
             std.tasks.Task.join_ok(move more_orders)
             std.tasks.Task.join_ok(move slow_orders)
             std.tasks.Task.join_ok(move logs)
+            std.tasks.Task.join_ok(move terminal)
         }
         0u8
     }

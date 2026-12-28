@@ -301,10 +301,15 @@ fn container_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
             text_button(mut v, "back", "Voltar", p.raised, p.text, .Hug, .Show(.Summary))
             tab_button(mut v, "logs", "Logs", .Logs, s, p)
             tab_button(mut v, "details", "Detalhes", .Details, s, p)
+            tab_button(mut v, "terminal", "Terminal", .Terminal, s, p)
         }
     }
     banner(mut v, s, w, p)
-    if s.tab is .Logs { logs_view(mut v, s, w, p) } else { details_view(mut v, s, w, p) }
+    match s.tab {
+        .Logs => logs_view(mut v, s, w, p)
+        .Terminal => shell_page(mut v, at, s, w, p)
+        _ => details_view(mut v, s, w, p)
+    }
 }
 
 fn log_row(mut v: ui.View<Msg>, ix: u64, line: docker_api.LogLine, w: f32, p: Palette) {

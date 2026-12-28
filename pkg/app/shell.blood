@@ -1,0 +1,238 @@
+namespace app
+
+const SHELL_LINES: u64 = 2000u64
+const SHELL_FONT: f32 = 13.0
+const MAX_KEYS: u64 = 1048576u64
+const MIN_WAKE_NS: u64 = 10000000u64
+
+struct ShellWant { id: str = "", round: u64 = 0u64, rows: u64 = 24u64, cols: u64 = 80u64, keys: Vec<u8> = [] }
+
+struct ShellView {
+    panes: Vec<ui.terminal.PaneState> = []
+    id: str = ""
+    round: u64 = 0u64
+    ended: bool = false
+    metrics: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
+    size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    rows: u64 = 24u64
+    cols: u64 = 80u64
+    keys: Vec<u8> = []
+    wants_paste: bool = false
+    waking: bool = false
+    now: u64 = 0u64
+    wheel: f32 = 0.0
+}
+
+fn shell_id() -> ui.Id { ui.key("root").child("main").child("terminal") }
+
+fn theme_kind(dark: bool) -> ui.terminal.ThemeKind { if dark { .Dark } else { .Light } }
+
+fn shell_theme(dark: bool) -> ui.terminal.Theme {
+    let theme = ui.terminal.Theme.for_kind(theme_kind(dark))
+    if dark { theme.bg = vt.Rgb { r: 18u8, g: 17u8, b: 19u8 } } else { theme.bg = vt.Rgb { r: 255u8, g: 255u8, b: 255u8 } }
+    theme
+}
+
+fn State.theme_shell(mut s: State) {
+    if s.shell.panes.len() > 0u64 { s.shell.panes[0].set_custom_theme(shell_theme(s.dark), theme_kind(s.dark)) }
+}
+
+fn State.shell_area(s: State, w: f32, h: f32) -> ui.Size {
+    ui.Size { w: std.f32.max(w - SIDE_W - DETAIL_W, 0.0), h: std.f32.max(h - HEADER_H - s.banner_h(), 0.0) }
+}
+
+fn State.open_shell(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let at = match s.open_at() {
+        .Some(i) => i
+        .None => return
+    }
+    if !(s.link is .Online) || !(s.containers[at].status is .Running) { return }
+    let id = s.containers[at].id.clone()
+    if s.shell.panes.len() > 0u64 && s.shell.id == id && !s.shell.ended {
+        cmds.focus(shell_id())
+        return
+    }
+    let pane = ui.terminal.PaneState.with_scrollback(s.shell.rows, s.shell.cols, theme_kind(s.dark), SHELL_LINES, ui.terminal.HostPlatform.current())
+    pane.set_custom_theme(shell_theme(s.dark), theme_kind(s.dark))
+    pane.set_metrics(s.shell.metrics, SHELL_FONT)
+    s.shell.panes = [move pane]
+    s.shell.id = id
+    s.shell.round += 1u64
+    s.shell.ended = false
+    s.shell.keys.clear()
+    s.shell_input(.Focus(true), mut cmds)
+    let size = s.shell.size
+    s.resize_shell(size, mut cmds)
+    cmds.focus(shell_id())
+}
+
+fn State.close_shell(mut s: State) {
+    s.shell.panes = []
+    s.shell.id = ""
+    s.shell.keys.clear()
+    s.shell.ended = false
+}
+
+fn State.resize_shell(mut s: State, size: ui.Size, mut cmds: ui.Cmds<Msg>) {
+    s.shell.size = size
+    let grid = s.shell.metrics.grid_for(size.w, size.h)
+    s.shell.rows = grid.rows
+    s.shell.cols = grid.cols
+    s.shell_input(.Resize { width_pt: size.w, height_pt: size.h }, mut cmds)
+}
+
+fn State.shell_input(mut s: State, input: ui.terminal.PaneInput, mut cmds: ui.Cmds<Msg>) {
+    if s.shell.panes.len() == 0u64 { return }
+    let out: Vec<ui.terminal.PaneAction> = []
+    s.shell.panes[0].handle_input(input, s.shell.now, mut out)
+    s.shell_actions(out, true)
+    s.plan_wake(mut cmds)
+}
+
+fn State.shell_output(mut s: State, bytes: [u8], mut cmds: ui.Cmds<Msg>) {
+    if s.shell.panes.len() == 0u64 { return }
+    let out: Vec<ui.terminal.PaneAction> = []
+    s.shell.panes[0].feed(bytes, s.shell.now, mut out)
+    s.shell_actions(out, false)
+    s.plan_wake(mut cmds)
+}
+
+fn State.shell_tick(mut s: State, now: u64, mut cmds: ui.Cmds<Msg>) {
+    s.shell.now = now
+    if s.shell.panes.len() == 0u64 { return }
+    let out: Vec<ui.terminal.PaneAction> = []
+    s.shell.panes[0].tick(now, mut out)
+    s.shell_actions(out, false)
+    s.plan_wake(mut cmds)
+}
+
+priv fn State.plan_wake(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.shell.waking || s.shell.panes.len() == 0u64 || !(s.tab is .Terminal) { return }
+    if s.shell.panes[0].next_tick_deadline_ns(s.shell.now) is .Some(at) {
+        s.shell.waking = true
+        let wait = std.num.max(std.u64.saturating_sub(at, s.shell.now), MIN_WAKE_NS)
+        cmds.after(std.time.millis((wait / NANOS_PER_MS).to_i64()), .ShellWake)
+    }
+}
+
+fn State.shell_due(s: State, now: u64) -> bool {
+    if s.shell.panes.len() == 0u64 || !(s.tab is .Terminal) { return false }
+    match s.shell.panes[0].next_tick_deadline_ns(now) {
+        .Some(at) => at <= now
+        .None => false
+    }
+}
+
+priv fn State.shell_actions(mut s: State, out: Vec<ui.terminal.PaneAction>, by_user: bool) {
+    for a in out {
+        match a {
+            .SendBytes(bytes) => {
+                let view = bytes.view_of()
+                if !s.shell.ended && s.shell.keys.len() + view.len() <= MAX_KEYS { for b in view { s.shell.keys.push(b) } }
+            }
+            .CopyText(text) => if by_user { s.clipboard = text.clone() }
+            .RequestPaste => if by_user { s.shell.wants_paste = true }
+            _ => ()
+        }
+    }
+}
+
+fn State.shell_target(s: State) -> (str, u64) {
+    if s.link is .Online && s.shell.panes.len() > 0u64 && !s.shell.ended { (s.shell.id.clone(), s.shell.round) } else { ("", 0u64) }
+}
+
+priv fn key_of(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Space => .Some(.Char(32u32))
+        .Insert => .Some(.Insert)
+        .Delete => .Some(.Delete)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .F { n } => .Some(.F(n))
+        .Char { ch } => .Some(.Char(ch))
+        .Hotkey { .. } => .None
+    }
+}
+
+priv fn is_letter(key: ui.KeyIn, lower: u32) -> bool { key is .Char { ch } && (ch == lower || ch + 32u32 == lower) }
+
+fn key_input(key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Option<ui.terminal.PaneInput> {
+    let command = if std.os.target() is .MacOs { mods.cmd } else { mods.ctrl && mods.shift }
+    if command && is_letter(key, 99u32) { return .Some(.Copy) }
+    if command && is_letter(key, 118u32) { return .Some(.Paste("")) }
+    let found = match key_of(key) {
+        .Some(k) => k
+        .None => return .None
+    }
+    let text = if key is .Space && !mods.ctrl && !mods.opt { " " } else { "" }
+    .Some(.Key(vt.KeyEvent {
+        key: found
+        mods: vt.KeyMods { shift: mods.shift, alt: mods.opt, ctrl: mods.ctrl, super_key: mods.cmd }
+        action: if repeat { .Repeat } else { .Press }
+        text
+    }))
+}
+
+priv fn button_of(b: ui.Button) -> vt.MouseButton {
+    match b {
+        .Left => .Left
+        .Right => .Right
+        .Middle => .Middle
+    }
+}
+
+fn State.shell_event(mut s: State, e: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
+    if s.shell.panes.len() == 0u64 { return .None }
+    let (col, row) = s.shell.metrics.hit_cell(e.x, e.y, vt.GridSize.new(s.shell.rows, s.shell.cols))
+    let mods = vt.KeyMods { shift: e.mods.shift, alt: e.mods.opt, ctrl: e.mods.ctrl, super_key: e.mods.cmd }
+    match e.kind {
+        .Key { key, repeat } => key_input(key, e.mods, repeat)
+        .Text { text } => .Some(.Commit { text: text.clone(), composed: false })
+        .Composing { text, caret } => .Some(.Preedit { text: text.clone(), cursor: caret })
+        .Focus => .Some(.Focus(true))
+        .Blur => .Some(.Focus(false))
+        .Move => .Some(.PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods })
+        .Down { button, clicks } => .Some(.PointerDown { button: button_of(button), col, row, x_pt: e.x, y_pt: e.y, clicks: if clicks >= 3u32 { .Triple } else if clicks == 2u32 { .Double } else { .Single }, mods })
+        .Up { button } => .Some(.PointerUp { button: button_of(button), col, row, x_pt: e.x, y_pt: e.y, mods })
+        .Wheel { dy, .. } => {
+            s.shell.wheel += dy / s.shell.metrics.cell_h
+            let lines = s.shell.wheel.to_i64()
+            if lines == 0i64 { return .None }
+            s.shell.wheel -= lines.to_f32()
+            .Some(.Scroll { delta_lines: -lines, mods, col, row, x_pt: e.x, y_pt: e.y })
+        }
+        _ => .None
+    }
+}
+
+fn shell_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
+    if s.link is .Demo {
+        notice(mut v, "Só com o Docker de verdade", "", p)
+        return
+    }
+    if !(s.containers[at].status is .Running) {
+        notice(mut v, "O container não está rodando", "Inicie o container para usar o terminal.", p)
+        return
+    }
+    if s.shell.panes.len() == 0u64 || s.shell.ended {
+        v.col("ended", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+            label(mut v, "title", "O terminal fechou", 16.0, ui.FACE_SEMIBOLD, p.text)
+            text_button(mut v, "again", "Abrir de novo", p.brand, white(), .Hug, .Show(.Terminal))
+        }
+        return
+    }
+    v.stack("terminal", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: std.f32.max(v.height() - HEADER_H - s.banner_h(), 0.0) } }) { mut v => ui.terminal.view_pane(s.shell.panes[0], mut v) }
+    v.on_input { move e =>
+        if e.kind is .Mods || e.kind is .KeyUp { .. } || e.kind is .Leave { .Pass } else { .Send(.ShellEvent(move e)) }
+    }
+}

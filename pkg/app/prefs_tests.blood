@@ -1,0 +1,67 @@
+namespace app
+
+test "the theme choice survives a restart and a broken file is ignored" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        assert !load_prefs("/cfg").claro
+        assert save_prefs("/cfg", Prefs { claro: true })
+        assert load_prefs("/cfg").claro
+        std.sys.write_text("/cfg/ajustes.json", "{quebrado")?
+        assert !load_prefs("/cfg").claro
+        assert !save_prefs("", Prefs { claro: true })
+    }
+}
+
+test "changing the theme asks to save it" {
+    let s = live()
+    s.outbox.clear()
+    send(mut s, .ToggleTheme)
+    assert s.outbox.len() == 1u64 && s.outbox[0] is .Save(_)
+}
+
+priv fn in_project(id: str) -> docker_api.Container {
+    let c = found(id, "loja", .Running)
+    c.files = "/loja/compose.yaml"
+    c.folder = "/loja"
+    c
+}
+
+test "a project goes up or down once and frees itself after" {
+    let s = live()
+    send(mut s, .Loaded([in_project("a")]))
+    s.outbox.clear()
+    send(mut s, .AskDown("loja"))
+    assert s.ask_down == "loja" && s.outbox.len() == 0u64
+    send(mut s, .Compose { name: "loja", action: .Down })
+    send(mut s, .Compose { name: "loja", action: .Up })
+    assert s.outbox.len() == 1u64 && s.ask_down == "" && s.composing.contains("loja")
+    assert s.outbox[0] is .Compose { project, action: .Down } && project.files == "/loja/compose.yaml"
+    send(mut s, .Composed { name: "loja", error: "porta em uso" })
+    assert !s.composing.contains("loja") && s.alert == "porta em uso"
+}
+
+test "loose containers are not a compose project" {
+    let s = live()
+    s.outbox.clear()
+    send(mut s, .Compose { name: NO_PROJECT, action: .Up })
+    assert s.outbox.len() == 0u64
+}
+
+test "a new project needs a path" {
+    let s = live()
+    s.outbox.clear()
+    send(mut s, .OpenCompose)
+    assert s.outbox.len() == 0u64
+    send(mut s, .Typed { field: .Compose, text: " \"/loja/compose.yaml\" " })
+    send(mut s, .OpenCompose)
+    assert s.outbox.len() == 1u64 && s.outbox[0] is .Compose { project, .. } && project.files == "/loja/compose.yaml"
+}
+
+test "a hidden window measures nothing and leaving the container ends its terminal" {
+    let s = with_shell()
+    assert s.watched().len() > 0u64
+    s.hidden = true
+    assert s.watched().len() == 0u64
+    send(mut s, .Close)
+    send(mut s, .Close)
+    assert s.selected is .None && s.shell_target().0 == ""
+}

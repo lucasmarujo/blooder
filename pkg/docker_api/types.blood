@@ -17,6 +17,8 @@ pub struct Container {
     pub image_id: str = ""
     pub volumes: Vec<str> = []
     pub networks: Vec<str> = []
+    pub files: str = ""
+    pub folder: str = ""
 }
 
 @derive(Copy, Eq, Show) pub struct Usage { pub cpu_total: u64, pub system_total: u64, pub cpus: u64, pub memory: u64 }
@@ -36,6 +38,8 @@ pub enum ApiError {
 
 @derive(std.Json) struct LabelsWire {
     @std.Json(rename: "com.docker.compose.project", default: true) project: str
+    @std.Json(rename: "com.docker.compose.project.config_files", default: true) files: str
+    @std.Json(rename: "com.docker.compose.project.working_dir", default: true) folder: str
 }
 
 @derive(std.Json) struct ContainerWire {
@@ -134,6 +138,8 @@ priv fn container_of(w: ContainerWire) -> Container {
         image_id: w.ImageID.clone()
         volumes: match w.Mounts { .Some(list) => [m.Name.clone() for m in list if m.Type == "volume"], .None => [] }
         networks: network_names(w.NetworkSettings)
+        files: match w.Labels { .Some(l) => l.files.clone(), .None => "" }
+        folder: match w.Labels { .Some(l) => l.folder.clone(), .None => "" }
     }
 }
 
