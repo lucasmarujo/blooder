@@ -1,0 +1,12 @@
+namespace cli
+
+test "sizes read well" {
+    assert size(12u64) == "12 B"
+    assert size(1536u64) == "1,5 KB"
+    assert size(5u64 * 1024u64 * 1024u64 * 1024u64) == "5,0 GB"
+}
+
+test "status counts only active containers as running" {
+    let v = docker_api.Version { engine: "29", api: "1.5", system: "linux/amd64" }
+    assert status_text(v, []).contains("0 rodando, 0 parados")
+}

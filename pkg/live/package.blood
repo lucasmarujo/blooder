@@ -1,0 +1,10 @@
+Package {
+    name: "live"
+    version: "0.0.1"
+    entry: "live.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "docker_api", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "transport", allow_ffi: true }
+    ]
+}

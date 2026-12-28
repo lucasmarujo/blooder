@@ -184,10 +184,10 @@ Resultados em [`fase-0.md`](fase-0.md).
 
 ### Fase 1: cliente da API
 
-- [ ] Conexão, versão e erros tipados.
-- [ ] Containers, imagens, volumes, redes e uso de disco.
+- [x] Conexão, versão e erros tipados.
+- [x] Containers, imagens, volumes, redes e uso de disco.
 - [ ] Eventos, logs, estatísticas e `exec`.
-- [ ] Comando `blooder status`.
+- [x] Comando `blooder status`.
 
 **Pronto quando:** a suíte passa com respostas gravadas e contra um `dockerd` real no Linux.
 

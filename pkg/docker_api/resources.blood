@@ -1,0 +1,368 @@
+namespace docker_api
+
+const NONE_TAG: str = "<none>:<none>"
+const NO_NAME: str = "sem nome"
+const BUILTIN: [str; 3] = ["bridge", "host", "none"]
+const SLOW_MS: u64 = 300000u64
+const LOOPBACK: str = "127.0.0.1"
+
+pub struct Image { pub id: str, pub name: str, pub tagged: bool, pub size: u64, pub created: i64 }
+
+pub struct Volume { pub name: str, pub driver: str, pub project: str, pub mountpoint: str }
+
+pub struct Network { pub id: str, pub name: str, pub driver: str, pub project: str, pub subnet: str, pub builtin: bool }
+
+pub struct Mount { pub kind: str, pub from: str, pub to: str, pub writable: bool }
+
+pub struct Address { pub network: str, pub ip: str }
+
+pub struct Detail {
+    pub id: str
+    pub command: str
+    pub created: str
+    pub started: str
+    pub restart: str
+    pub exit_code: i64
+    pub health: str
+    pub env: Vec<(str, str)>
+    pub mounts: Vec<Mount>
+    pub addresses: Vec<Address>
+}
+
+@derive(Copy, Eq, Show) pub struct DiskUse { pub count: u64, pub total: u64, pub free: u64 }
+
+@derive(Copy, Eq, Show) pub struct Disk { pub images: DiskUse, pub containers: DiskUse, pub volumes: DiskUse, pub cache: DiskUse }
+
+pub struct Version { pub engine: str, pub api: str, pub system: str }
+
+@derive(Copy, Eq, Show) pub enum Kind { Image, Volume, Network }
+
+@derive(Copy, Eq, Show) pub enum Prune { Containers, Images, Cache }
+
+@derive(std.Json) struct ImageWire {
+    Id: str
+    @std.Json(default: true) RepoTags: Option<Vec<str>>
+    @std.Json(default: true) RepoDigests: Option<Vec<str>>
+    @std.Json(default: true) Size: u64
+    @std.Json(default: true) Created: i64
+}
+
+@derive(std.Json) struct VolumeWire {
+    Name: str
+    @std.Json(default: true) Driver: str
+    @std.Json(default: true) Mountpoint: str
+    @std.Json(default: true) Labels: Option<LabelsWire>
+}
+
+@derive(std.Json) struct VolumesWire { @std.Json(default: true) Volumes: Option<Vec<VolumeWire>> }
+
+@derive(std.Json) struct SubnetWire { @std.Json(default: true) Subnet: str }
+
+@derive(std.Json) struct IpamWire { @std.Json(default: true) Config: Option<Vec<SubnetWire>> }
+
+@derive(std.Json) struct NetworkWire {
+    Id: str
+    Name: str
+    @std.Json(default: true) Driver: str
+    @std.Json(default: true) Labels: Option<LabelsWire>
+    @std.Json(default: true) IPAM: Option<IpamWire>
+}
+
+@derive(std.Json) struct ConfigDetailWire {
+    @std.Json(default: true) Env: Option<Vec<str>>
+    @std.Json(default: true) Cmd: Option<Vec<str>>
+    @std.Json(default: true) Entrypoint: Option<Vec<str>>
+}
+
+@derive(std.Json) struct HealthWire { @std.Json(default: true) Status: str }
+
+@derive(std.Json) struct StateWire {
+    @std.Json(default: true) StartedAt: str
+    @std.Json(default: true) ExitCode: i64
+    @std.Json(default: true) Health: Option<HealthWire>
+}
+
+@derive(std.Json) struct RestartWire { @std.Json(default: true) Name: str }
+
+@derive(std.Json) struct HostDetailWire { @std.Json(default: true) RestartPolicy: Option<RestartWire> }
+
+@derive(std.Json) struct MountWire {
+    @std.Json(default: true) Type: str
+    @std.Json(default: true) Name: str
+    @std.Json(default: true) Source: str
+    @std.Json(default: true) Destination: str
+    @std.Json(default: true) RW: bool
+}
+
+@derive(std.Json) struct AddressWire { @std.Json(default: true) IPAddress: str }
+
+@derive(std.Json) struct NetworksWire { @std.Json(default: true) Networks: Option<Map<str, AddressWire>> }
+
+@derive(std.Json) struct DetailWire {
+    Id: str
+    @std.Json(default: true) Created: str
+    @std.Json(default: true) Config: Option<ConfigDetailWire>
+    @std.Json(default: true) State: Option<StateWire>
+    @std.Json(default: true) HostConfig: Option<HostDetailWire>
+    @std.Json(default: true) Mounts: Option<Vec<MountWire>>
+    @std.Json(default: true) NetworkSettings: Option<NetworksWire>
+}
+
+@derive(std.Json, Copy) struct UsageWire {
+    @std.Json(default: true) TotalCount: u64
+    @std.Json(default: true) TotalSize: i64
+    @std.Json(default: true) Reclaimable: i64
+}
+
+@derive(std.Json, Copy) struct DiskWire {
+    @std.Json(default: true) ImageUsage: Option<UsageWire>
+    @std.Json(default: true) ContainerUsage: Option<UsageWire>
+    @std.Json(default: true) VolumeUsage: Option<UsageWire>
+    @std.Json(default: true) BuildCacheUsage: Option<UsageWire>
+}
+
+@derive(std.Json) struct VersionWire {
+    @std.Json(default: true) Version: str
+    @std.Json(default: true) ApiVersion: str
+    @std.Json(default: true) Os: str
+    @std.Json(default: true) Arch: str
+}
+
+@derive(std.Json, Copy) struct ReclaimedWire { @std.Json(default: true) SpaceReclaimed: u64 }
+
+@derive(std.Json, Copy) struct AmountWire {
+    @std.Json(default: true) current: u64
+    @std.Json(default: true) total: u64
+}
+
+@derive(std.Json) struct PullWire {
+    @std.Json(default: true) id: str
+    @std.Json(default: true) status: str
+    @std.Json(default: true) error: str
+    @std.Json(default: true) progressDetail: Option<AmountWire>
+}
+
+@derive(std.Json) struct CreatedWire { Id: str }
+
+@derive(std.Json) struct EmptyWire {}
+
+@derive(std.Json) struct BindingWire { HostIp: str, HostPort: str }
+
+@derive(std.Json) struct HostCreateWire { PortBindings: Map<str, Vec<BindingWire>> }
+
+@derive(std.Json) struct CreateWire { Image: str, ExposedPorts: Map<str, EmptyWire>, HostConfig: HostCreateWire }
+
+priv fn project_of(labels: Option<LabelsWire>) -> str { match labels { .Some(l) => l.project.clone(), .None => "" } }
+
+pub fn parse_images(json: str) -> Vec<Image> fails { std.json.Bad } {
+    let wires = std.json.decode<Vec<ImageWire>>(json)?
+    let out: Vec<Image> = []
+    for w in wires {
+        let tags: Vec<str> = match w.RepoTags { .Some(t) => [x.clone() for x in t if x != NONE_TAG], .None => [] }
+        if tags.len() == 0u64 { out.push(Image { id: w.Id.clone(), name: untagged_name(w), tagged: false, size: w.Size, created: w.Created }) }
+        for tag in tags { out.push(Image { id: w.Id.clone(), name: tag.clone(), tagged: true, size: w.Size, created: w.Created }) }
+    }
+    out
+}
+
+priv fn untagged_name(w: ImageWire) -> str {
+    if w.RepoDigests is .Some(digests) && digests.len() > 0u64 {
+        let parts = std.text.split(digests[0], "@")
+        if parts.len() > 0u64 && parts[0] != "<none>" { return parts[0].clone() }
+    }
+    NO_NAME
+}
+
+pub fn parse_volumes(json: str) -> Vec<Volume> fails { std.json.Bad } {
+    match std.json.decode<VolumesWire>(json)?.Volumes {
+        .Some(list) => [Volume { name: w.Name.clone(), driver: w.Driver.clone(), project: project_of(w.Labels), mountpoint: w.Mountpoint.clone() } for w in list]
+        .None => []
+    }
+}
+
+pub fn parse_networks(json: str) -> Vec<Network> fails { std.json.Bad } {
+    let wires = std.json.decode<Vec<NetworkWire>>(json)?
+    [network_of(w) for w in wires]
+}
+
+priv fn network_of(w: NetworkWire) -> Network {
+    let subnet = ""
+    if w.IPAM is .Some(ipam) && ipam.Config is .Some(list) && list.len() > 0u64 { subnet = list[0].Subnet.clone() }
+    let builtin = false
+    for name in BUILTIN { if w.Name == name { builtin = true } }
+    Network { id: w.Id.clone(), name: w.Name.clone(), driver: w.Driver.clone(), project: project_of(w.Labels), subnet, builtin }
+}
+
+pub fn split_env(line: str) -> (str, str) {
+    let name = ""
+    let value = ""
+    let found = false
+    for c in line.chars() {
+        if c == '=' && !found { found = true } else if found { value.push_char(c) } else { name.push_char(c) }
+    }
+    (name, value)
+}
+
+pub fn parse_detail(json: str) -> Detail fails { std.json.Bad } {
+    let w = std.json.decode<DetailWire>(json)?
+    let d = Detail { id: w.Id.clone(), command: "", created: w.Created.clone(), started: "", restart: "", exit_code: 0i64, health: "", env: [], mounts: [], addresses: [] }
+    if w.Config is .Some(c) {
+        let words: Vec<str> = []
+        if c.Entrypoint is .Some(list) { for x in list { words.push(x.clone()) } }
+        if c.Cmd is .Some(list) { for x in list { words.push(x.clone()) } }
+        d.command = std.text.join(words, " ")
+        if c.Env is .Some(list) { for x in list { d.env.push(split_env(x)) } }
+    }
+    if w.State is .Some(s) {
+        d.started = s.StartedAt.clone()
+        d.exit_code = s.ExitCode
+        if s.Health is .Some(h) { d.health = h.Status.clone() }
+    }
+    if w.HostConfig is .Some(h) && h.RestartPolicy is .Some(r) { d.restart = r.Name.clone() }
+    if w.Mounts is .Some(list) {
+        for m in list { d.mounts.push(Mount { kind: m.Type.clone(), from: if m.Name == "" { m.Source.clone() } else { m.Name.clone() }, to: m.Destination.clone(), writable: m.RW }) }
+    }
+    if w.NetworkSettings is .Some(n) && n.Networks is .Some(map) {
+        for (network, a) in map.entries() { d.addresses.push(Address { network: network.clone(), ip: a.IPAddress.clone() }) }
+    }
+    d
+}
+
+priv fn use_of(w: Option<UsageWire>) -> DiskUse {
+    match w {
+        .Some(u) => DiskUse { count: u.TotalCount, total: std.num.max(u.TotalSize, 0i64).to_u64(), free: std.num.max(u.Reclaimable, 0i64).to_u64() }
+        .None => DiskUse { count: 0u64, total: 0u64, free: 0u64 }
+    }
+}
+
+pub fn parse_disk(json: str) -> Disk fails { std.json.Bad } {
+    let w = std.json.decode<DiskWire>(json)?
+    Disk { images: use_of(w.ImageUsage), containers: use_of(w.ContainerUsage), volumes: use_of(w.VolumeUsage), cache: use_of(w.BuildCacheUsage) }
+}
+
+pub fn parse_version(json: str) -> Version fails { std.json.Bad } {
+    let w = std.json.decode<VersionWire>(json)?
+    Version { engine: w.Version.clone(), api: w.ApiVersion.clone(), system: "${w.Os}/${w.Arch}" }
+}
+
+pub struct Pull { priv layers: Map<str, AmountWire>, priv partial: Vec<u8>, pub status: str, pub error: str }
+
+pub fn Pull.new() -> Pull { Pull { layers: Map.new<str, AmountWire>(), partial: [], status: "", error: "" } }
+
+pub fn Pull.feed(mut p: Pull, bytes: [u8]) {
+    for b in bytes {
+        if b != '\n' { p.partial.push(b); continue }
+        let line = std.mem.replace(mut p.partial, [])
+        p.line(std.text.from_utf8_lossy(line.view_of()))
+    }
+}
+
+priv fn Pull.line(mut p: Pull, json: str) {
+    let w = match try std.json.decode<PullWire>(json) {
+        .Ok(found) => found
+        .Err(_) => return
+    }
+    if w.error != "" { p.error = w.error.clone(); return }
+    if w.status != "" { p.status = w.status.clone() }
+    if w.id != "" && w.progressDetail is .Some(a) && a.total > 0u64 && w.status == "Downloading" { let _ = p.layers.put(w.id.clone(), a) }
+    if w.id != "" && w.status == "Download complete" && (try p.layers.get(w.id)) is .Ok(a) { let _ = p.layers.put(w.id.clone(), AmountWire { current: a.total, total: a.total }) }
+}
+
+pub fn Pull.amount(p: Pull) -> (u64, u64) {
+    let current = 0u64
+    let total = 0u64
+    for (_, a) in p.layers.entries() { current += a.current; total += a.total }
+    (current, total)
+}
+
+priv fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+fn with_tag(image: str) -> str {
+    let last = image.clone()
+    let parts = std.text.split(image, "/")
+    if parts.len() > 0u64 { last = parts[parts.len() - 1u64].clone() }
+    if last.contains(":") || last.contains("@") { image.clone() } else { "$image:latest" }
+}
+
+priv fn readable<T>(move r: Result<T, std.json.Bad>) -> T fails { ApiError } {
+    match move r {
+        .Ok(value) => value
+        .Err(_) => fail ApiError.BadReply
+    }
+}
+
+pub fn images(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Vec<Image> needs { Io } fails { ApiError } {
+    readable(try parse_images(get_text(at, "/images/json", READ_MS, quit)?))?
+}
+
+pub fn volumes(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Vec<Volume> needs { Io } fails { ApiError } {
+    readable(try parse_volumes(get_text(at, "/volumes", READ_MS, quit)?))?
+}
+
+pub fn networks(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Vec<Network> needs { Io } fails { ApiError } {
+    readable(try parse_networks(get_text(at, "/networks", READ_MS, quit)?))?
+}
+
+pub fn detail(at: transport.Endpoint, id: str, quit: std.sync.Atomic<u32>) -> Detail needs { Io } fails { ApiError } {
+    readable(try parse_detail(get_text(at, "/containers/$id/json", READ_MS, quit)?))?
+}
+
+pub fn disk(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Disk needs { Io } fails { ApiError } {
+    readable(try parse_disk(get_text(at, "/system/df", SLOW_MS, quit)?))?
+}
+
+pub fn version(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Version needs { Io } fails { ApiError } {
+    readable(try parse_version(get_text(at, "/version", READ_MS, quit)?))?
+}
+
+fn remove_path(kind: Kind, name: str) -> str {
+    match kind {
+        .Image => "/images/${encoded(name)}"
+        .Volume => "/volumes/${encoded(name)}"
+        .Network => "/networks/${encoded(name)}"
+    }
+}
+
+pub fn remove(at: transport.Endpoint, kind: Kind, name: str, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
+    let reply = exchange(at, "DELETE", remove_path(kind, name), "", ACTION_MS, quit)?
+    if reply.status != 200u16 && reply.status != 204u16 { fail refused(reply.status, reply.body) }
+}
+
+pub fn prune(at: transport.Endpoint, what: Prune, quit: std.sync.Atomic<u32>) -> u64 needs { Io } fails { ApiError } {
+    let path = match what {
+        .Containers => "/containers/prune"
+        .Images => "/images/prune"
+        .Cache => "/build/prune"
+    }
+    let reply = exchange(at, "POST", path, "", SLOW_MS, quit)?
+    if reply.status != 200u16 { fail refused(reply.status, reply.body) }
+    let wire = std.json.decode<ReclaimedWire>(std.text.from_utf8_lossy(reply.body)) ?? ReclaimedWire { SpaceReclaimed: 0u64 }
+    wire.SpaceReclaimed
+}
+
+pub fn open_pull(at: transport.Endpoint, image: str, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
+    Stream.open(at, "POST", "/images/create?fromImage=${encoded(with_tag(image))}", quit)?
+}
+
+fn create_body(image: str, host_port: u16, port: u16) -> str {
+    let exposed: Map<str, EmptyWire> = Map.new<str, EmptyWire>()
+    let bindings: Map<str, Vec<BindingWire>> = Map.new<str, Vec<BindingWire>>()
+    if port != 0u16 {
+        let _ = exposed.put("$port/tcp", EmptyWire {})
+        let _ = bindings.put("$port/tcp", [BindingWire { HostIp: LOOPBACK, HostPort: "$host_port" }])
+    }
+    std.json.encode(CreateWire { Image: image.clone(), ExposedPorts: move exposed, HostConfig: HostCreateWire { PortBindings: move bindings } })
+}
+
+pub fn run_image(at: transport.Endpoint, image: str, name: str, host_port: u16, port: u16, quit: std.sync.Atomic<u32>) -> str needs { Io } fails { ApiError } {
+    let query = if name == "" { "" } else { "?name=${encoded(name)}" }
+    let reply = exchange(at, "POST", "/containers/create$query", create_body(image, host_port, port), READ_MS, quit)?
+    if reply.status != 201u16 { fail refused(reply.status, reply.body) }
+    let id = readable(try std.json.decode<CreatedWire>(std.text.from_utf8_lossy(reply.body)))?.Id
+    act(at, id, .Start, quit)?
+    id
+}

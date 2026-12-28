@@ -2,7 +2,6 @@ namespace docker_api
 
 const SLICE_MS: u32 = 10u32
 const NAP_MS: i64 = 10i64
-const EVENT_NAP_MS: i64 = 200i64
 const WRITE_MS: u32 = 5000u32
 const READ_MS: u64 = 15000u64
 const ACTION_MS: u64 = 120000u64
@@ -13,15 +12,11 @@ const EVENTS_PATH: str = "/events?filters=%7B%22type%22%3A%5B%22container%22%5D%
 
 pub bundle Io = { transport.PipeSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock }
 
-@derive(Copy, Eq, Show) pub enum Tick { Changed, Quiet, Ended }
-
-pub linear struct Events { priv conn: transport.Conn, priv decoder: http.ChunkedDecoder, priv rx: std.bytes.Bytes, priv out: std.bytes.Bytes }
-
 fn stopping(quit: std.sync.Atomic<u32>) -> bool { quit.load(.Acquire) != 0u32 }
 
-fn request(method: str, path: str, close: bool) -> str {
+fn request(method: str, path: str, body: str, close: bool) -> str {
     let connection = if close { "Connection: close\r\n" } else { "" }
-    "$method $path HTTP/1.1\r\nHost: docker\r\n${connection}Content-Length: 0\r\n\r\n"
+    "$method $path HTTP/1.1\r\nHost: docker\r\n${connection}Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
 }
 
 fn head_end(rx: [u8]) -> Option<u64> {
@@ -32,7 +27,7 @@ fn head_end(rx: [u8]) -> Option<u64> {
     .None
 }
 
-priv fn offline(kind: std.sys.IoKind) -> ApiError {
+fn offline(kind: std.sys.IoKind) -> ApiError {
     match kind {
         .NotFound => .Offline { reason: "Não achei o Docker ligado neste computador." }
         .Denied => .Offline { reason: "Sem permissão para falar com o Docker." }
@@ -40,19 +35,19 @@ priv fn offline(kind: std.sys.IoKind) -> ApiError {
     }
 }
 
-priv fn refused(code: u16, body: [u8]) -> ApiError {
+fn refused(code: u16, body: [u8]) -> ApiError {
     let wire = std.json.decode<MessageWire>(std.text.from_utf8_slice(body) ?? "") ?? MessageWire { message: "" }
     let message = wire.message.clone()
     .Refused { code, message }
 }
 
-priv fn exchange(at: transport.Endpoint, method: str, path: str, limit_ms: u64, quit: std.sync.Atomic<u32>) -> http.Reply needs { Io } fails { ApiError } {
+fn exchange(at: transport.Endpoint, method: str, path: str, body: str, limit_ms: u64, quit: std.sync.Atomic<u32>) -> http.Reply needs { Io } fails { ApiError } {
     let conn = try { transport.Conn.open(at)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
     defer conn.close()
     let rx = std.bytes.Bytes.new()
     let deadline = std.sys.Clock.now() + limit_ms * NANOS_PER_MS
     try {
-        conn.write_all(request(method, path, true), WRITE_MS)?
+        conn.write_all(request(method, path, body, true), WRITE_MS)?
         loop {
             match conn.read_within(mut rx, SLICE_MS)? {
                 .Data(_) => if rx.len() > MAX_REPLY { fail ApiError.BadReply }
@@ -71,19 +66,19 @@ priv fn exchange(at: transport.Endpoint, method: str, path: str, limit_ms: u64, 
     try { http.parse_reply(rx.view_of(), false)? } catch { http.BadReply { .. } | http.BodyTooLarge { .. } => fail ApiError.BadReply }
 }
 
-priv fn get_text(at: transport.Endpoint, path: str, quit: std.sync.Atomic<u32>) -> str needs { Io } fails { ApiError } {
-    let reply = exchange(at, "GET", path, READ_MS, quit)?
+fn get_text(at: transport.Endpoint, path: str, limit_ms: u64, quit: std.sync.Atomic<u32>) -> str needs { Io } fails { ApiError } {
+    let reply = exchange(at, "GET", path, "", limit_ms, quit)?
     if reply.status != 200u16 { fail refused(reply.status, reply.body) }
     try { std.text.from_utf8_slice(reply.body)? } catch { std.Malformed { .. } => fail ApiError.BadReply }
 }
 
 pub fn list(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Vec<Container> needs { Io } fails { ApiError } {
-    let text = get_text(at, "/containers/json?all=1", quit)?
+    let text = get_text(at, "/containers/json?all=1", READ_MS, quit)?
     try { parse_containers(text)? } catch { std.json.Bad { .. } => fail ApiError.BadReply }
 }
 
 pub fn usage(at: transport.Endpoint, id: str, quit: std.sync.Atomic<u32>) -> Usage needs { Io } fails { ApiError } {
-    let text = get_text(at, "/containers/$id/stats?stream=false&one-shot=true", quit)?
+    let text = get_text(at, "/containers/$id/stats?stream=false&one-shot=true", READ_MS, quit)?
     try { parse_usage(text)? } catch { std.json.Bad { .. } => fail ApiError.BadReply }
 }
 
@@ -99,72 +94,8 @@ fn action_call(id: str, action: Action) -> (str, str) {
 
 pub fn act(at: transport.Endpoint, id: str, action: Action, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
     let (method, path) = action_call(id, action)
-    let reply = exchange(at, method, path, ACTION_MS, quit)?
+    let reply = exchange(at, method, path, "", ACTION_MS, quit)?
     if reply.status != 204u16 && reply.status != 304u16 { fail refused(reply.status, reply.body) }
 }
 
-pub fn Events.open(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Events needs { Io } fails { ApiError } {
-    let conn = try { transport.Conn.open(at)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
-    errdefer conn.close()
-    let rx = std.bytes.Bytes.new()
-    let deadline = std.sys.Clock.now() + READ_MS * NANOS_PER_MS
-    try {
-        conn.write_all(request("GET", EVENTS_PATH, false), WRITE_MS)?
-        while head_end(rx.view_of()) is .None {
-            if rx.len() > MAX_HEAD { fail ApiError.BadReply }
-            match conn.read_within(mut rx, SLICE_MS)? {
-                .Data(_) => {}
-                .Closed => fail ApiError.BadReply
-                .TimedOut => {
-                    if stopping(quit) { fail ApiError.Cancelled }
-                    if std.sys.Clock.now() >= deadline { fail ApiError.TimedOut }
-                    std.sys.Clock.sleep(std.time.millis(NAP_MS))
-                }
-            }
-        }
-    } catch {
-        std.sys.IoError { kind, .. } => fail offline(kind)
-        _ => ?
-    }
-    let decoder = http.ChunkedDecoder.new()
-    let out = std.bytes.Bytes.new()
-    try {
-        let end = head_end(rx.view_of()) ?? rx.len()
-        let head = http.parse_reply_head(rx.view_of()[0..end], false)?
-        if head.status != 200u16 { fail refused(head.status, rx.view_of()[end..rx.len()]) }
-        let _ = decoder.feed(rx.view_of()[end..rx.len()], mut out)?
-    } catch {
-        http.BadReply { .. } => fail ApiError.BadReply
-        _ => ?
-    }
-    Events { conn: move conn, decoder: move decoder, rx: move rx, out: move out }
-}
-
-pub fn Events.wait(mut e: Events) -> Tick needs { Io } fails { ApiError } {
-    let changed = e.out.len() > 0u64
-    e.out.clear()
-    e.rx.clear()
-    try {
-        match e.conn.read_within(mut e.rx, SLICE_MS)? {
-            .Data(_) => {
-                let _ = e.decoder.feed(e.rx.view_of(), mut e.out)?
-                let got = e.out.len() > 0u64
-                e.out.clear()
-                if got || changed { .Changed } else { .Quiet }
-            }
-            .TimedOut => {
-                std.sys.Clock.sleep(std.time.millis(EVENT_NAP_MS))
-                if changed { .Changed } else { .Quiet }
-            }
-            .Closed => .Ended
-        }
-    } catch {
-        std.sys.IoError { kind, .. } => fail offline(kind)
-        http.BadReply { .. } => fail ApiError.BadReply
-    }
-}
-
-pub fn Events.close(move e: Events) needs { Io } {
-    let Events { conn, decoder: _, rx: _, out: _ } = move e
-    conn.close()
-}
+pub fn open_events(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } { Stream.open(at, "GET", EVENTS_PATH, quit)? }

@@ -1,0 +1,91 @@
+namespace docker_api
+
+const FRAME_HEAD: u64 = 8u64
+const STDERR: u8 = 2u8
+const MAX_LINE: u64 = 4096u64
+const ESC: u8 = 27u8
+const BEL: u8 = 7u8
+
+@derive(Eq, Show) pub struct LogLine { pub error: bool, pub text: str }
+
+pub struct LogReader {
+    priv framed: bool
+    priv head: Vec<u8> = []
+    priv left: u64 = 0u64
+    priv error: bool = false
+    priv normal: Vec<u8> = []
+    priv errors: Vec<u8> = []
+}
+
+pub fn LogReader.new(framed: bool) -> LogReader { LogReader { framed } }
+
+priv fn LogReader.put(mut r: LogReader, b: u8, mut out: Vec<LogLine>) {
+    let error = r.error
+    let full = if error { r.errors.len() >= MAX_LINE } else { r.normal.len() >= MAX_LINE }
+    if b != '\n' && !full {
+        if error { r.errors.push(b) } else { r.normal.push(b) }
+        return
+    }
+    let line = if error { std.mem.replace(mut r.errors, []) } else { std.mem.replace(mut r.normal, []) }
+    out.push(LogLine { error, text: clean_line(line.view_of()) })
+    if b != '\n' { if error { r.errors.push(b) } else { r.normal.push(b) } }
+}
+
+pub fn LogReader.feed(mut r: LogReader, bytes: [u8], mut out: Vec<LogLine>) {
+    for b in bytes {
+        if r.framed && r.left == 0u64 {
+            r.head.push(b)
+            if r.head.len() == FRAME_HEAD {
+                r.error = r.head[0] == STDERR
+                r.left = (r.head[4].to_u64() << 24u64) | (r.head[5].to_u64() << 16u64) | (r.head[6].to_u64() << 8u64) | r.head[7].to_u64()
+                r.head.clear()
+            }
+            continue
+        }
+        if r.framed { r.left -= 1u64 }
+        r.put(b, mut out)
+    }
+}
+
+fn clean_line(raw: [u8]) -> str {
+    let end = if raw.len() > 0u64 && raw[raw.len() - 1u64] == '\r' { raw.len() - 1u64 } else { raw.len() }
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < end {
+        let b = raw[i]
+        i += 1u64
+        if b == ESC {
+            i = skip_escape(raw[0..end], i)
+        } else if b == '\r' {
+            out.clear()
+        } else if b == '\t' {
+            out.push(' ')
+            out.push(' ')
+        } else if b >= 32u8 && b != 127u8 {
+            out.push(b)
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn skip_escape(raw: [u8], from: u64) -> u64 {
+    if from >= raw.len() { return from }
+    let i = from + 1u64
+    if raw[from] == '[' {
+        while i < raw.len() {
+            i += 1u64
+            if raw[i - 1u64] >= 64u8 && raw[i - 1u64] <= 126u8 { break }
+        }
+    } else if raw[from] == ']' {
+        while i < raw.len() {
+            i += 1u64
+            if raw[i - 1u64] == BEL { break }
+            if raw[i - 1u64] == ESC && i < raw.len() && raw[i] == '\\' { return i + 1u64 }
+        }
+    }
+    i
+}
+
+pub fn open_logs(at: transport.Endpoint, id: str, tail: u64, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
+    Stream.open(at, "GET", "/containers/$id/logs?follow=1&stdout=1&stderr=1&tail=$tail", quit)?
+}

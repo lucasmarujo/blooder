@@ -70,16 +70,18 @@ priv fn list_due(dirty: bool, quiet: bool, since_ms: u64) -> bool {
 fn next_retry(ms: u64) -> u64 { std.num.min(ms * 2u64, MAX_RETRY_MS) }
 
 priv fn follow(h: Hub, at: transport.Endpoint, mut retry_ms: u64) needs { docker_api.Io, WakeSys } fails { docker_api.ApiError } {
-    let events = docker_api.Events.open(at, h.quit)?
+    let events = docker_api.open_events(at, h.quit)?
     defer events.close()
     let dirty = false
+    let heard = std.bytes.Bytes.new()
     h.tell(.Loaded(docker_api.list(at, h.quit)?))
     retry_ms = FIRST_RETRY_MS
     let listed = std.sys.Clock.now()
     while !h.stopping() {
-        let tick = events.wait()?
+        heard.clear()
+        let tick = events.next(mut heard, SLICE_MS.to_i64())?
         if tick is .Ended { return }
-        if tick is .Changed || h.refresh.swap(0u32, .AcqRel) != 0u32 { dirty = true }
+        if tick is .Data || h.refresh.swap(0u32, .AcqRel) != 0u32 { dirty = true }
         if list_due(dirty, tick is .Quiet, (std.sys.Clock.now() - listed) / NANOS_PER_MS) {
             dirty = false
             h.tell(.Loaded(docker_api.list(at, h.quit)?))

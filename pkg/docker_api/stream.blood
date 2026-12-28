@@ -1,0 +1,78 @@
+namespace docker_api
+
+const MULTIPLEXED: str = "multiplexed-stream"
+
+@derive(Copy, Eq, Show) pub enum Tick { Data, Quiet, Ended }
+
+pub linear struct Stream { priv conn: transport.Conn, priv decoder: http.ChunkedDecoder, priv chunked: bool, priv ready: std.bytes.Bytes, pub framed: bool }
+
+pub fn Stream.open(at: transport.Endpoint, method: str, path: str, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
+    let conn = try { transport.Conn.open(at)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
+    let s = Stream { conn: move conn, decoder: http.ChunkedDecoder.new(), chunked: false, ready: std.bytes.Bytes.new(), framed: false }
+    errdefer s.close()
+    let rx = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + READ_MS * NANOS_PER_MS
+    try {
+        s.conn.write_all(request(method, path, "", false), WRITE_MS)?
+        while head_end(rx.view_of()) is .None {
+            if rx.len() > MAX_HEAD { fail ApiError.BadReply }
+            match s.conn.read_within(mut rx, SLICE_MS)? {
+                .Data(_) => {}
+                .Closed => fail ApiError.BadReply
+                .TimedOut => {
+                    if stopping(quit) { fail ApiError.Cancelled }
+                    if std.sys.Clock.now() >= deadline { fail ApiError.TimedOut }
+                    std.sys.Clock.sleep(std.time.millis(NAP_MS))
+                }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail offline(kind)
+        _ => ?
+    }
+    try {
+        let end = head_end(rx.view_of()) ?? rx.len()
+        let head = http.parse_reply_head(rx.view_of()[0..end], false)?
+        s.chunked = head.framing is .Chunked
+        s.framed = head.headers.contains(MULTIPLEXED)
+        s.take(rx.view_of()[end..rx.len()])?
+        if head.status != 200u16 { fail refused(head.status, s.ready.view_of()) }
+    } catch {
+        http.BadReply { .. } => fail ApiError.BadReply
+        _ => ?
+    }
+    s
+}
+
+priv fn Stream.take(mut s: Stream, bytes: [u8]) fails { http.BadReply } {
+    if s.chunked { let _ = s.decoder.feed(bytes, mut s.ready)? } else { s.ready.push_bytes(bytes) }
+}
+
+pub fn Stream.next(mut s: Stream, mut out: std.bytes.Bytes, nap_ms: i64) -> Tick needs { Io } fails { ApiError } {
+    let rx = std.bytes.Bytes.new()
+    let closed = false
+    try {
+        if s.ready.len() == 0u64 && !s.decoder.is_done() {
+            match s.conn.read_within(mut rx, SLICE_MS)? {
+                .Data(_) => s.take(rx.view_of())?
+                .Closed => closed = true
+                .TimedOut => {
+                    std.sys.Clock.sleep(std.time.millis(nap_ms))
+                    return .Quiet
+                }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail offline(kind)
+        http.BadReply { .. } => fail ApiError.BadReply
+    }
+    if s.ready.len() == 0u64 { return if closed || s.decoder.is_done() { .Ended } else { .Quiet } }
+    out.push_bytes(s.ready.view_of())
+    s.ready.clear()
+    .Data
+}
+
+pub fn Stream.close(move s: Stream) needs { Io } {
+    let Stream { conn, decoder: _, chunked: _, ready: _, framed: _ } = move s
+    conn.close()
+}

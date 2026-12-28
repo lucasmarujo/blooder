@@ -1,0 +1,57 @@
+namespace cli
+
+const USAGE: str = "uso: blooder status | disk\n"
+const KB: u64 = 1024u64
+const UNITS: [str; 4] = ["KB", "MB", "GB", "TB"]
+
+fn size(bytes: u64) -> str {
+    if bytes < KB { return "$bytes B" }
+    let unit = 0u64
+    let base = KB
+    while bytes / base >= KB && unit < 3u64 { base *= KB; unit += 1u64 }
+    let tenths = bytes / (base / 10u64)
+    "${tenths / 10u64},${tenths % 10u64} ${UNITS[unit]}"
+}
+
+fn status_text(v: docker_api.Version, list: Vec<docker_api.Container>) -> str {
+    let running = 0u64
+    for c in list { if c.status.is_active() { running += 1u64 } }
+    "Docker ligado\nmotor: ${v.engine}\nAPI: ${v.api}\nsistema: ${v.system}\ncontainers: $running rodando, ${list.len() - running} parados\n"
+}
+
+priv fn disk_line(name: str, d: docker_api.DiskUse) -> str { "$name: ${d.count}, ${size(d.total)}, dá para liberar ${size(d.free)}\n" }
+
+fn disk_text(d: docker_api.Disk) -> str {
+    let out = disk_line("imagens", d.images)
+    out.push(disk_line("containers", d.containers))
+    out.push(disk_line("volumes", d.volumes))
+    out.push(disk_line("cache", d.cache))
+    out
+}
+
+priv fn answer(command: str, look: docker_api.Lookup) -> str needs { docker_api.Io, std.sys.Fs } fails { docker_api.ApiError } {
+    let quit = std.sync.Atomic.new<u32>(0u32)
+    let at = docker_api.locate(look)?
+    if command == "disk" { return disk_text(docker_api.disk(at, quit)?) }
+    status_text(docker_api.version(at, quit)?, docker_api.list(at, quit)?)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, transport.PipeSys } {
+        let args = std.os.args()
+        if args.len() != 1u64 || (args[0] != "status" && args[0] != "disk") {
+            std.sys.Stdio.write_out(USAGE)?
+            return 2u8
+        }
+        match try answer(args[0], docker_api.Lookup.from_env()) {
+            .Ok(text) => {
+                std.sys.Stdio.write_out(text)?
+                0u8
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln(e.text())
+                1u8
+            }
+        }
+    }
+}

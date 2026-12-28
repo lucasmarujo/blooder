@@ -1,0 +1,81 @@
+namespace docker_api
+
+test "each image tag is one row and nameless images are marked" {
+    let list = parse_images(r#"[{"Id":"sha256:a","RepoTags":["web:1","web:2"],"Size":10,"Created":5},{"Id":"sha256:b","RepoTags":["<none>:<none>"],"RepoDigests":["api@sha256:c"],"Size":1,"Created":1},{"Id":"sha256:d","RepoTags":null,"Size":1,"Created":1}]"#)?
+    assert list.len() == 4u64
+    assert list[1].name == "web:2" && list[1].tagged
+    assert list[2].name == "api" && !list[2].tagged
+    assert list[3].name == NO_NAME
+}
+
+test "volumes and networks tolerate missing fields" {
+    assert parse_volumes(r#"{"Volumes":null}"#)?.len() == 0u64
+    let v = parse_volumes(r#"{"Volumes":[{"Name":"dados","Driver":"local","Labels":{"com.docker.compose.project":"loja"}}]}"#)?
+    assert v[0].name == "dados" && v[0].project == "loja"
+    let n = parse_networks(r#"[{"Id":"1","Name":"bridge","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.17.0.0/16"}]}},{"Id":"2","Name":"loja_default","IPAM":{"Config":null}}]"#)?
+    assert n[0].builtin && n[0].subnet == "172.17.0.0/16"
+    assert !n[1].builtin && n[1].subnet == ""
+}
+
+test "details split variables at the first equals sign" {
+    let d = parse_detail(r#"{"Id":"a","Created":"2026-01-01T00:00:00Z","Config":{"Env":["A=b=c","VAZIA="],"Cmd":["sh","-c"],"Entrypoint":null},"State":{"StartedAt":"x","ExitCode":3,"Health":{"Status":"healthy"}},"HostConfig":{"RestartPolicy":{"Name":"always"}},"Mounts":[{"Type":"volume","Name":"dados","Source":"/s","Destination":"/d","RW":true},{"Type":"bind","Source":"/s","Destination":"/e","RW":false}],"NetworkSettings":{"Networks":{"rede":{"IPAddress":"10.0.0.2"}}}}"#)?
+    assert d.env[0].0 == "A" && d.env[0].1 == "b=c" && d.env[1].1 == ""
+    assert d.command == "sh -c" && d.exit_code == 3i64 && d.health == "healthy" && d.restart == "always"
+    assert d.mounts[0].from == "dados" && d.mounts[1].from == "/s" && !d.mounts[1].writable
+    assert d.addresses[0].network == "rede" && d.addresses[0].ip == "10.0.0.2"
+}
+
+test "disk use never goes below zero" {
+    let d = parse_disk(r#"{"ImageUsage":{"TotalCount":2,"TotalSize":100,"Reclaimable":40},"VolumeUsage":{"TotalCount":1,"TotalSize":-1,"Reclaimable":-1}}"#)?
+    assert d.images == DiskUse { count: 2u64, total: 100u64, free: 40u64 }
+    assert d.volumes.total == 0u64 && d.cache.count == 0u64
+}
+
+test "logs read the same whole or cut at any byte" {
+    let raw = b"\x01\x00\x00\x00\x00\x00\x00\x04ola\n\x02\x00\x00\x00\x00\x00\x00\x05erro\n\x01\x00\x00\x00\x00\x00\x00\x02me\x01\x00\x00\x00\x00\x00\x00\x03io\n"
+    let want: Vec<LogLine> = [LogLine { error: false, text: "ola" }, LogLine { error: true, text: "erro" }, LogLine { error: false, text: "meio" }]
+    for cut in 0..raw.len() {
+        let r = LogReader.new(true)
+        let got: Vec<LogLine> = []
+        r.feed(raw[0..cut], mut got)
+        r.feed(raw[cut..raw.len()], mut got)
+        assert got == want
+    }
+}
+
+test "terminal logs come without frames and long lines are cut" {
+    let r = LogReader.new(false)
+    let got: Vec<LogLine> = []
+    r.feed(b"um\r\ndois\n", mut got)
+    assert got.len() == 2u64 && got[0].text == "um"
+    r.feed(Vec.filled<u8>(MAX_LINE + 10u64, 'a').view_of(), mut got)
+    assert got.len() == 3u64
+}
+
+test "colors and control codes are removed from a line" {
+    assert clean_line(b"\x1b[31merro\x1b[0m fim") == "erro fim"
+    assert clean_line(b"\x1b]0;titulo\x07texto") == "texto"
+    assert clean_line(b"10%\r100%") == "100%"
+    assert clean_line(b"\x1b[") == "" && clean_line(b"\x1b") == ""
+}
+
+test "pull progress adds the layers and keeps the error" {
+    let p = Pull.new()
+    p.feed("{\"status\":\"Downloading\",\"id\":\"a\",\"progressDetail\":{\"current\":5,\"total\":10}}\n{\"status\":\"Downloading\",\"id\":\"b\",\"progressDet")
+    p.feed("ail\":{\"current\":1,\"total\":10}}\n{\"status\":\"Download complete\",\"id\":\"a\",\"progressDetail\":{}}\n")
+    assert p.amount() == (11u64, 20u64)
+    p.feed("{\"error\":\"nao existe\"}\n")
+    assert p.error == "nao existe"
+}
+
+test "names are escaped and images without a tag get latest" {
+    assert remove_path(.Image, "a/b:1") == "/images/a%2Fb%3A1"
+    assert with_tag("nginx") == "nginx:latest" && with_tag("nginx:1") == "nginx:1"
+    assert with_tag("localhost:5000/web") == "localhost:5000/web:latest" && with_tag("web@sha256:a") == "web@sha256:a"
+}
+
+test "published ports stay on this computer" {
+    let body = create_body("nginx", 8080u16, 80u16)
+    assert body.contains("127.0.0.1") && body.contains("80/tcp") && body.contains("8080")
+    assert !create_body("nginx", 0u16, 0u16).contains("tcp")
+}

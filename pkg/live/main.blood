@@ -1,0 +1,86 @@
+namespace live
+
+const IMAGE: str = "hello-world:linux"
+const GREETING: str = "Hello from Docker!"
+const NAME: str = "blooder-live"
+const MISSING: str = "blooder-live-nao-existe"
+const TURNS: u64 = 300u64
+const NAP_MS: i64 = 50i64
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+priv fn pull(at: transport.Endpoint, image: str, quit: std.sync.Atomic<u32>) -> docker_api.Pull needs { docker_api.Io } fails { docker_api.ApiError } {
+    let s = docker_api.open_pull(at, image, quit)?
+    defer s.close()
+    let p = docker_api.Pull.new()
+    let buf = std.bytes.Bytes.new()
+    loop {
+        buf.clear()
+        if s.next(mut buf, NAP_MS)? is .Ended { return p }
+        p.feed(buf.view_of())
+    }
+}
+
+priv fn has_image(list: Vec<docker_api.Image>) -> bool {
+    for i in list { if i.name == IMAGE { return true } }
+    false
+}
+
+priv fn logs_have(at: transport.Endpoint, id: str, text: str, quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io } fails { docker_api.ApiError } {
+    let s = docker_api.open_logs(at, id, 100u64, quit)?
+    defer s.close()
+    let r = docker_api.LogReader.new(s.framed)
+    let buf = std.bytes.Bytes.new()
+    let lines: Vec<docker_api.LogLine> = []
+    for _ in 0..TURNS {
+        buf.clear()
+        let tick = s.next(mut buf, NAP_MS)?
+        r.feed(buf.view_of(), mut lines)
+        for l in lines { if l.text.contains(text) { return true } }
+        if tick is .Ended { break }
+    }
+    false
+}
+
+priv fn cycle(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { docker_api.Io, std.sys.Stdio } fails { docker_api.ApiError } {
+    let known = has_image(docker_api.images(at, quit)?)
+    let pulled = pull(at, IMAGE, quit)?
+    assert pulled.error == ""
+    say("baixar: ${pulled.status}")
+    let id = docker_api.run_image(at, IMAGE, NAME, 0u16, 0u16, quit)?
+    say("rodar: ok")
+    let d = docker_api.detail(at, id, quit)?
+    assert d.id == id && d.env.len() > 0u64
+    docker_api.act(at, id, .Restart, quit)?
+    assert logs_have(at, id, GREETING, quit)?
+    say("detalhes, reiniciar e logs: ok")
+    docker_api.act(at, id, .Stop, quit)?
+    docker_api.act(at, id, .Remove, quit)?
+    let list = docker_api.list(at, quit)?
+    for c in list { assert c.id != id }
+    say("parar e remover: ok")
+    say("imagens=${docker_api.images(at, quit)?.len()} volumes=${docker_api.volumes(at, quit)?.len()} redes=${docker_api.networks(at, quit)?.len()}")
+    if !known {
+        docker_api.remove(at, .Image, IMAGE, quit)?
+        assert !has_image(docker_api.images(at, quit)?)
+        say("apagar imagem: ok")
+    }
+    assert (try docker_api.remove(at, .Volume, MISSING, quit)) is .Err(_)
+    assert (try docker_api.remove(at, .Network, MISSING, quit)) is .Err(_)
+    assert (try docker_api.remove(at, .Image, MISSING, quit)) is .Err(_)
+    say("recusas: ok")
+}
+
+priv fn run(look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, std.sys.Stdio } fails { docker_api.ApiError } {
+    let quit = std.sync.Atomic.new<u32>(0u32)
+    cycle(docker_api.locate(look)?, quit)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, transport.PipeSys } {
+        match try run(docker_api.Lookup.from_env()) {
+            .Ok(_) => { say("tudo certo"); 0u8 }
+            .Err(e) => { say("falhou: ${e.text()}"); 1u8 }
+        }
+    }
+}

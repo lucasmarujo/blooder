@@ -14,6 +14,9 @@ pub struct Container {
     pub ports: str
     pub project: str
     pub status: Status
+    pub image_id: str = ""
+    pub volumes: Vec<str> = []
+    pub networks: Vec<str> = []
 }
 
 @derive(Copy, Eq, Show) pub struct Usage { pub cpu_total: u64, pub system_total: u64, pub cpus: u64, pub memory: u64 }
@@ -43,6 +46,9 @@ pub enum ApiError {
     @std.Json(default: true) Status: str
     @std.Json(default: true) Ports: Option<Vec<PortWire>>
     @std.Json(default: true) Labels: Option<LabelsWire>
+    @std.Json(default: true) ImageID: str
+    @std.Json(default: true) Mounts: Option<Vec<MountWire>>
+    @std.Json(default: true) NetworkSettings: Option<NetworksWire>
 }
 
 @derive(std.Json, Copy) struct CpuUsageWire { @std.Json(default: true) total_usage: u64 }
@@ -109,6 +115,10 @@ pub fn parse_containers(json: str) -> Vec<Container> fails { std.json.Bad } {
     [container_of(w) for w in wires]
 }
 
+priv fn network_names(w: Option<NetworksWire>) -> Vec<str> {
+    if w is .Some(n) && n.Networks is .Some(map) { [name.clone() for (name, _) in map.entries()] } else { [] }
+}
+
 priv fn container_of(w: ContainerWire) -> Container {
     let name = match w.Names {
         .Some(names) => if names.len() > 0u64 { names[0].strip_prefix("/") ?? names[0].clone() } else { short_id(w.Id) }
@@ -121,6 +131,9 @@ priv fn container_of(w: ContainerWire) -> Container {
         ports: match w.Ports { .Some(ports) => ports_of(ports), .None => "" }
         project: match w.Labels { .Some(l) => l.project.clone(), .None => "" }
         status: status_of(w.State, w.Status)
+        image_id: w.ImageID.clone()
+        volumes: match w.Mounts { .Some(list) => [m.Name.clone() for m in list if m.Type == "volume"], .None => [] }
+        networks: network_names(w.NetworkSettings)
     }
 }
 
