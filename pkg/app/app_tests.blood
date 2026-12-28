@@ -1,0 +1,123 @@
+namespace app
+
+priv fn send(mut s: State, move msg: Msg) {
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+priv fn items(s: State) -> u64 {
+    let n = 0u64
+    for r in s.rows { if r is .Item { .. } { n += 1u64 } }
+    n
+}
+
+test "a query matches name, image or project without caring about case" {
+    let s = sample_state(0u64)
+    send(mut s, .Search("POSTGRES"))
+    assert items(s) == 1u64
+    send(mut s, .Search("loja"))
+    assert items(s) == 5u64
+    send(mut s, .Search("nada-disso"))
+    assert s.rows.len() == 0u64
+    send(mut s, .Search(""))
+    assert items(s) == 11u64
+}
+
+test "filters split running from stopped containers" {
+    let s = sample_state(0u64)
+    send(mut s, .SetFilter(.Running))
+    assert items(s) == s.running()
+    send(mut s, .SetFilter(.Stopped))
+    assert items(s) == 11u64 - s.running()
+}
+
+test "stopping a container updates its project count" {
+    let s = sample_state(0u64)
+    let before = s.projects[0].running
+    send(mut s, .ToggleRun(0u64))
+    assert s.containers[0].status is .Stopped
+    assert s.projects[0].running == before - 1u64
+}
+
+test "closing a project hides its containers" {
+    let s = sample_state(0u64)
+    send(mut s, .ToggleProject(0u64))
+    assert items(s) == 6u64
+}
+
+test "removing asks first and escape cancels the question before closing" {
+    let s = sample_state(0u64)
+    send(mut s, .Pick(2u64))
+    send(mut s, .AskRemove)
+    send(mut s, .Close)
+    assert !s.confirm_remove && s.selected == .Some(2u64)
+    send(mut s, .Remove(2u64))
+    assert s.containers.len() == 10u64 && s.selected is .None
+}
+
+test "arrows skip project headers and stop at the ends" {
+    let s = sample_state(0u64)
+    send(mut s, .Step(1i64))
+    assert s.selected == .Some(0u64)
+    send(mut s, .Step(-1i64))
+    assert s.selected == .Some(0u64)
+    for _ in 0..5 { send(mut s, .Step(1i64)) }
+    assert s.selected == .Some(5u64)
+}
+
+test "scrolling stays inside the list and draws only the visible rows" {
+    let s = sample_state(10000u64)
+    send(mut s, .Scroll { dy: -500.0, view_h: 600.0 })
+    assert s.scroll == 0.0
+    send(mut s, .Scroll { dy: 1000000000.0, view_h: 600.0 })
+    assert s.scroll == s.content_h - 600.0
+    let at = s.window(600.0)
+    assert at.end == s.rows.len()
+    assert at.end - at.first <= 18u64
+}
+
+test "an empty list has an empty window" {
+    let s = State.new([], [])
+    assert s.window(600.0).count == 0u64
+}
+
+test "columns give way before the name gets too narrow" {
+    assert Columns.fit(968.0).cpu
+    assert !Columns.fit(628.0).cpu
+    assert Columns.fit(300.0).name >= 80.0
+}
+
+test "clicking a row opens its details and the button stops it" {
+    let s = sample_state(0u64)
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let row = ui.key("root").child("main").child("body").child("rows").index(1).child("line")
+    w.input_with(mut s, .Activate { id: row }, draw, on)
+    assert s.selected == .Some(0u64)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Tick { now_ns: 1000000000u64 }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id: ui.key("root").child("detail").child("actions").child("run") }, draw, on)
+    assert s.containers[0].status is .Stopped
+}
+
+test "the mouse reaches the rows and the wheel moves the list" {
+    let s = sample_state(100u64)
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Wheel { x: 500.0, y: 400.0, dy: 40.0 }, draw, on)
+    assert s.scroll == 40.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 500.0, y: 230.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 500.0, y: 230.0 }, draw, on)
+    assert s.selected == .Some(1u64)
+}
+
+test "the search shortcut points at the real field" {
+    let s = sample_state(0u64)
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.node(search_id()) is .Some(_)
+}

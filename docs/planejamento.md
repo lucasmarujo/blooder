@@ -24,6 +24,8 @@ Kubernetes, extensões, contas e nuvem, containers Windows, busca de vulnerabili
 
 ## 2. Decisões
 
+Prioridades, nesta ordem: segurança, desempenho e experiência de uso. As regras de tela estão em [`design.md`](design.md).
+
 1. **O motor é o Moby (`dockerd`, containerd e runc).** Garante compatibilidade com imagens, `docker` e Compose. Reescrever isso em Blood seria outro projeto, com risco alto de segurança. A camada `engine` fica isolada, então um motor em Blood continua possível no futuro.
 2. **Tudo que é do Blooder é Blood:** interface, cliente da API, ponte, agente e linha de comando. Onde o sistema exigir código nativo, usamos a FFI do Blood e, em último caso, um arquivo C ou Objective-C pequeno.
 3. **Primeiro a interface, depois o motor.** A fase 2 funciona com um Docker já instalado e entrega algo usável antes da parte mais difícil.
@@ -191,6 +193,7 @@ Resultados em [`fase-0.md`](fase-0.md).
 
 ### Fase 2: app com Docker já instalado
 
+- [x] Definir o design e montar a tela de containers com dados de exemplo.
 - [ ] Encontrar o motor pelo `docker context`.
 - [ ] Telas de containers, detalhe, imagens, volumes e redes.
 - [ ] Atualização por eventos e reconexão.

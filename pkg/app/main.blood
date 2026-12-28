@@ -1,0 +1,39 @@
+namespace app
+
+const WINDOW_W: f32 = 1180.0
+const WINDOW_H: f32 = 740.0
+const POLL_MS: u64 = 16u64
+
+@target(os: "windows")
+priv extern service EnvSys {
+    fn set_environment_variable(name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "SetEnvironmentVariableA"
+}
+
+priv fn use_grayscale_text() needs { EnvSys } {
+    if std.os.target() is .Windows { let _ = EnvSys.set_environment_variable(c"BLOOD_UI_CLEARTYPE", c"0") }
+}
+
+priv fn upload_logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
+    try {
+        let rgba = std.enc.base64_decode_vec(std.bytes.of_str(LOGO_RGBA).view_of(), .Standard)?
+        sh.upload_image(rgba, LOGO_W, LOGO_H)
+    } catch {
+        std.Malformed { .. } => ui.ImageId.none()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemEnv, EnvSys } {
+        use_grayscale_text()
+        let args = std.os.args()
+        let extra = if args.len() == 1u64 { std.num.parse_u64(args[0]) ?? 0u64 } else { 0u64 }
+        let state = sample_state(extra)
+        let sh = ui.Window.open(WINDOW_W, WINDOW_H, "Blooder", .Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+        state.logo = upload_logo(mut sh)
+        let scene = ui.Scene.new<Msg>(WINDOW_W, WINDOW_H)
+        sh.run_with(mut scene, mut state, POLL_MS, draw, on)
+        0u8
+    }
+}

@@ -8,7 +8,9 @@
 
 Windows · macOS · Linux
 
-[Planejamento](docs/planejamento.md)
+[Planejamento](docs/planejamento.md) · [Design](docs/design.md)
+
+<img src="docs/assets/tela-escura.png" alt="Tela de containers do Blooder no tema escuro, com dados de exemplo" width="820">
 
 </div>
 
@@ -43,7 +45,7 @@ O app, a ponte com o motor e a linha de comando são escritos em Blood. Os conta
 |---|---|---|
 | 0 | Provas técnicas e medição inicial | Em andamento, [resultados](docs/fase-0.md) |
 | 1 | Cliente da API do Docker em Blood | A fazer |
-| 2 | App usando um Docker já instalado | A fazer |
+| 2 | App usando um Docker já instalado | Primeira tela pronta, com dados de exemplo |
 | 3 | Motor próprio nos três sistemas | A fazer |
 | 4 | Desempenho | A fazer |
 | 5 | Instaladores e versão 0.1 | A fazer |

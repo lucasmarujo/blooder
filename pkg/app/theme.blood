@@ -1,0 +1,44 @@
+namespace app
+
+pub struct Palette {
+    bg: ui.Color
+    side: ui.Color
+    raised: ui.Color
+    line: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    brand: ui.Color
+    ok: ui.Color
+    warn: ui.Color
+    danger: ui.Color
+    info: ui.Color
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn Palette.of(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            bg: rgb(0x121113u32), side: rgb(0x0c0b0du32), raised: rgb(0x1c1a1eu32), line: rgb(0x2a272du32)
+            text: rgb(0xf3f0f2u32), muted: rgb(0xa39da5u32), brand: rgb(0xe5122au32)
+            ok: rgb(0x5fce86u32), warn: rgb(0xe6b04cu32), danger: rgb(0xff9a8bu32), info: rgb(0x8ab8f5u32)
+        }
+    } else {
+        Palette {
+            bg: rgb(0xffffffu32), side: rgb(0xf6f4f5u32), raised: rgb(0xf1eef0u32), line: rgb(0xe2dde0u32)
+            text: rgb(0x1b181au32), muted: rgb(0x625b61u32), brand: rgb(0xd00d24u32)
+            ok: rgb(0x17693au32), warn: rgb(0x7d4e00u32), danger: rgb(0xa8281cu32), info: rgb(0x1f5ba6u32)
+        }
+    }
+}
+
+fn Palette.status(p: Palette, s: Status) -> ui.Color {
+    match s {
+        .Running => p.ok
+        .Restarting => p.warn
+        .Stopped => p.muted
+        .Failed => p.danger
+    }
+}
+
+fn Palette.wash(p: Palette, alpha: f32) -> ui.Color { ui.Color.over_srgb(p.bg, p.text, alpha) }

@@ -1,0 +1,240 @@
+namespace app
+
+const GROUP_H: f32 = 40.0
+const ITEM_H: f32 = 52.0
+const OVERSCAN: f32 = 104.0
+const HISTORY: u64 = 32u64
+const DEFAULT_VIEW_H: f32 = 600.0
+
+@derive(Copy, Eq, Show) pub enum Status { Running, Restarting, Stopped, Failed }
+
+@derive(Copy, Eq, Show) pub enum Screen { Containers, Images, Volumes, Networks, Settings }
+
+@derive(Copy, Eq, Show) pub enum Filter { All, Running, Stopped }
+
+@derive(Copy, Eq, Show) pub enum Row { Group { project: u64 }, Item { at: u64 } }
+
+pub struct Container {
+    name: str
+    image: str
+    ports: str
+    project: u64
+    status: Status
+    cpu: f32
+    memory_mb: f32
+}
+
+pub struct Project { name: str, open: bool = true, total: u64 = 0u64, running: u64 = 0u64 }
+
+pub enum Msg {
+    Go(Screen)
+    Pick(u64)
+    Step(i64)
+    Close
+    ToggleRun(u64)
+    Restart(u64)
+    AskRemove
+    CancelRemove
+    Remove(u64)
+    ToggleProject(u64)
+    SetFilter(Filter)
+    Search(str)
+    FocusSearch
+    Scroll { dy: f32, view_h: f32 }
+    ToggleTheme
+}
+
+pub struct State {
+    containers: Vec<Container>
+    projects: Vec<Project>
+    rows: Vec<Row> = []
+    tops: Vec<f32> = []
+    content_h: f32 = 0.0
+    scroll: f32 = 0.0
+    view_h: f32 = DEFAULT_VIEW_H
+    selected: Option<u64> = .None
+    confirm_remove: bool = false
+    screen: Screen = .Containers
+    filter: Filter = .All
+    query: str = ""
+    dark: bool = true
+    logo: ui.ImageId = ui.ImageId.none()
+}
+
+pub fn Status.is_active(s: Status) -> bool { s is .Running || s is .Restarting }
+
+pub fn Status.label(s: Status) -> str {
+    match s {
+        .Running => "Rodando"
+        .Restarting => "Reiniciando"
+        .Stopped => "Parado"
+        .Failed => "Falhou"
+    }
+}
+
+pub fn State.new(move projects: Vec<Project>, move containers: Vec<Container>) -> State {
+    let s = State { containers: move containers, projects: move projects }
+    s.rebuild()
+    s
+}
+
+fn percent(value: f32) -> str {
+    let tenths = std.f32.round(value * 10.0).to_u64()
+    "${tenths / 10u64},${tenths % 10u64}%"
+}
+
+fn megabytes(value: f32) -> str { "${std.f32.round(value).to_u64()} MB" }
+
+priv fn State.matches(s: State, c: Container, needle: str) -> bool {
+    let by_status = match s.filter {
+        .All => true
+        .Running => c.status.is_active()
+        .Stopped => !c.status.is_active()
+    }
+    by_status && (needle == "" || c.name.lower().contains(needle) || c.image.lower().contains(needle) || s.projects[c.project].name.lower().contains(needle))
+}
+
+priv fn State.push_row(mut s: State, row: Row, h: f32) {
+    s.rows.push(row)
+    s.tops.push(s.content_h)
+    s.content_h += h
+}
+
+fn State.rebuild(mut s: State) {
+    let buckets: Vec<Vec<u64>> = []
+    for p in 0..s.projects.len() {
+        s.projects[p].total = 0u64
+        s.projects[p].running = 0u64
+        buckets.push([])
+    }
+    let needle = s.query.trim().lower()
+    for i in 0..s.containers.len() {
+        let p = s.containers[i].project
+        s.projects[p].total += 1u64
+        if s.containers[i].status.is_active() { s.projects[p].running += 1u64 }
+        if s.matches(s.containers[i], needle) { buckets[p].push(i) }
+    }
+    s.rows.clear()
+    s.tops.clear()
+    s.content_h = 0.0
+    for p in 0..buckets.len() {
+        if buckets[p].len() == 0u64 { continue }
+        s.push_row(.Group { project: p }, GROUP_H)
+        if !s.projects[p].open { continue }
+        for k in 0..buckets[p].len() { s.push_row(.Item { at: buckets[p][k] }, ITEM_H) }
+    }
+    s.scroll = s.clamped(s.scroll, s.view_h)
+}
+
+fn State.clamped(s: State, scroll: f32, view_h: f32) -> f32 {
+    std.f32.max(0.0, std.f32.min(scroll, s.content_h - view_h))
+}
+
+priv fn State.row_at(s: State, y: f32) -> u64 {
+    loop (lo: u64 = 0u64, hi: u64 = s.tops.len()) {
+        if lo + 1u64 >= hi { break lo }
+        let mid = (lo + hi) / 2u64
+        if s.tops[mid] <= y { continue(mid, hi) } else { continue(lo, mid) }
+    }
+}
+
+pub fn State.window(s: State, view_h: f32) -> ui.ListAt {
+    let count = s.rows.len()
+    if count == 0u64 { return ui.ListAt.none() }
+    let scroll = s.clamped(s.scroll, view_h)
+    let anchor = s.row_at(scroll)
+    ui.ListAt {
+        first: s.row_at(scroll - OVERSCAN)
+        end: s.row_at(scroll + view_h + OVERSCAN) + 1u64
+        anchor
+        top: s.tops[anchor] - scroll
+        sticky: .None
+        count
+    }
+}
+
+pub fn State.running(s: State) -> u64 {
+    loop (p: u64 = 0u64, n: u64 = 0u64) {
+        if p >= s.projects.len() { break n }
+        continue(p + 1u64, n + s.projects[p].running)
+    }
+}
+
+priv fn State.reveal(mut s: State, row: u64) {
+    let top = s.tops[row]
+    if top < s.scroll { s.scroll = top }
+    if top + ITEM_H > s.scroll + s.view_h { s.scroll = top + ITEM_H - s.view_h }
+    s.scroll = s.clamped(s.scroll, s.view_h)
+}
+
+priv fn State.step(mut s: State, by: i64) {
+    let n = s.rows.len().to_i64()
+    let from: i64 = loop (i: u64 = 0u64) {
+        if i >= s.rows.len() { break if by > 0i64 { -1i64 } else { n } }
+        if s.rows[i] is .Item { at } && s.selected == .Some(at) { break i.to_i64() }
+        continue(i + 1u64)
+    }
+    loop (i: i64 = from + by) {
+        if i < 0i64 || i >= n { break }
+        if s.rows[i.to_u64()] is .Item { at } {
+            s.selected = .Some(at)
+            s.confirm_remove = false
+            s.reveal(i.to_u64())
+            break
+        }
+        continue(i + by)
+    }
+}
+
+priv fn State.set_status(mut s: State, at: u64, status: Status) {
+    s.containers[at].status = status
+    s.rebuild()
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Go(screen) => s.screen = screen
+        .Pick(at) => {
+            s.selected = .Some(at)
+            s.confirm_remove = false
+        }
+        .Step(by) => s.step(by)
+        .Close => {
+            if s.confirm_remove { s.confirm_remove = false } else { s.selected = .None }
+        }
+        .ToggleRun(at) => {
+            let next: Status = if s.containers[at].status.is_active() { .Stopped } else { .Running }
+            s.set_status(at, next)
+        }
+        .Restart(at) => s.set_status(at, .Running)
+        .AskRemove => s.confirm_remove = true
+        .CancelRemove => s.confirm_remove = false
+        .Remove(at) => {
+            let _ = s.containers.try_remove(at)
+            s.selected = .None
+            s.confirm_remove = false
+            s.rebuild()
+        }
+        .ToggleProject(p) => {
+            s.projects[p].open = !s.projects[p].open
+            s.rebuild()
+        }
+        .SetFilter(f) => {
+            s.filter = f
+            s.scroll = 0.0
+            s.rebuild()
+        }
+        .Search(text) => {
+            s.query = move text
+            s.scroll = 0.0
+            s.rebuild()
+        }
+        .FocusSearch => cmds.focus(search_id())
+        .Scroll { dy, view_h } => {
+            s.view_h = view_h
+            s.scroll = s.clamped(s.clamped(s.scroll, view_h) + dy, view_h)
+        }
+        .ToggleTheme => s.dark = !s.dark
+    }
+    move cmds
+}

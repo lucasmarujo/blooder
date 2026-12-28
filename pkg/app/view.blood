@@ -1,0 +1,429 @@
+namespace app
+
+const SIDE_W: f32 = 212.0
+const DETAIL_W: f32 = 340.0
+const HEADER_H: f32 = 128.0
+const COLUMNS_H: f32 = 32.0
+const STATUS_W: f32 = 120.0
+const CPU_W: f32 = 72.0
+const MEMORY_W: f32 = 84.0
+const PORTS_W: f32 = 104.0
+const ACTIONS_W: f32 = 72.0
+const SCROLLBAR_W: f32 = 10.0
+const PAD: f32 = 24.0
+const CONTROL: f32 = 32.0
+const CPU_SCALE: f32 = 100.0
+const MIN_NAME_W: f32 = 150.0
+
+fn search_id() -> ui.Id { ui.key("root").child("main").child("header").child("tools").child("search-box").child("search") }
+
+fn icon(mut v: ui.View<Msg>, key: str, i: Icon, size: f32, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let k = size / 24.0
+        let st = ui.canvas.StrokeStyle { width: 1.75 * k, ink, caps: ui.CAP_ROUND }
+        let (from, to) = i.span()
+        for at in from..to {
+            let s = SEGMENTS[at]
+            c.quad_bezier(ui.canvas.Pt.new(s.x0 * k, s.y0 * k), ui.canvas.Pt.new(s.cx * k, s.cy * k), ui.canvas.Pt.new(s.x1 * k, s.y1 * k), st)
+        }
+    }
+    v.decorative()
+}
+
+fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, max: f32) -> str {
+    let full = v.measure_text(text, font)
+    if full <= max { return text.clone() }
+    let chars = [c for c in text.chars()]
+    let keep = (chars.len().to_f32() * max / full).to_u64()
+    loop (n: u64 = keep) {
+        let out = ""
+        for i in 0..n { out.push_char(chars[i]) }
+        out.push("…")
+        if n <= 1u64 || v.measure_text(out, font) <= max { break out }
+        continue(n - 1u64)
+    }
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, pt: f32, face: u8, ink: ui.Color) {
+    let st = v.style(ui.Style { font: ui.Font.sized(pt, face), color: .Some(ink) })
+    v.text(key, text, st)
+}
+
+fn cell(mut v: ui.View<Msg>, key: str, text: str, w: f32, ink: ui.Color) {
+    let st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(ink) })
+    v.text_box(key, text, .Fixed { pt: w }, .Hug, st)
+}
+
+fn icon_button(mut v: ui.View<Msg>, key: str, name: str, i: Icon, ink: ui.Color, p: Palette, move msg: Msg) {
+    v.stack(key, ui.Box.fixed(CONTROL, CONTROL)) { mut v =>
+        let st = v.style(ui.Style {
+            radius: 8.0
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.wash(0.09))
+            pressed_bg: .Some(p.wash(0.15))
+        })
+        v.button_box("action", "", .Fill, .Fill, st, move msg)
+        v.describe_label(name)
+        let inset = v.style(ui.Style { pad: ui.Insets.all(8.0) })
+        v.col("icon", ui.Box { h: .Fill, style: inset }) { mut v => icon(mut v, "glyph", i, 16.0, ink) }
+    }
+}
+
+fn text_button(mut v: ui.View<Msg>, key: str, name: str, bg: ui.Color, ink: ui.Color, w: ui.Sizing, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 7.0)
+        bg: .Some(bg)
+        hover_bg: .Some(ui.Color.over_srgb(bg, ink, 0.10))
+        pressed_bg: .Some(ui.Color.over_srgb(bg, ink, 0.18))
+        color: .Some(ink)
+    })
+    v.button_box(key, name, w, .Fixed { pt: CONTROL }, st, move msg)
+}
+
+fn nav(mut v: ui.View<Msg>, key: str, name: str, i: Icon, count: str, screen: Screen, s: State, p: Palette) {
+    let on_screen = s.screen == screen
+    let ink = if on_screen { p.text } else { p.muted }
+    let st = v.style(ui.Style {
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 0.0)
+        bg: .Some(if on_screen { p.wash(0.09) } else { ui.Color.clear() })
+        hover_bg: .Some(p.wash(if on_screen { 0.09 } else { 0.05 }))
+    })
+    v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Go(screen))
+        v.describe_label(name)
+        v.describe(if on_screen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, count)
+        icon(mut v, "icon", i, 17.0, if on_screen { p.brand } else { p.muted })
+        label(mut v, "name", name, 13.0, if on_screen { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ink)
+        v.space()
+        if count != "" { label(mut v, "count", count, 12.0, ui.FACE_REGULAR, p.muted) }
+    }
+}
+
+fn sidebar(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.side), pad: ui.Insets.xy(12.0, 16.0) })
+    v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, gap: 2.0, style: st }) { mut v =>
+        let brand = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 18.0 } })
+        v.row("brand", ui.Box { gap: 10.0, align: .Center, style: brand }) { mut v =>
+            v.image("logo", ui.Size { w: 21.0, h: 30.0 }, s.logo)
+            v.decorative()
+            label(mut v, "name", "Blooder", 17.0, ui.FACE_SEMIBOLD, p.text)
+        }
+        nav(mut v, "containers", "Containers", .Box, "${s.containers.len()}", .Containers, s, p)
+        nav(mut v, "images", "Imagens", .Layers, "", .Images, s, p)
+        nav(mut v, "volumes", "Volumes", .HardDrive, "", .Volumes, s, p)
+        nav(mut v, "networks", "Redes", .Network, "", .Networks, s, p)
+        v.space()
+        nav(mut v, "settings", "Ajustes", .Settings, "", .Settings, s, p)
+        let foot = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+        v.row("foot", ui.Box { gap: 8.0, align: .Center, style: foot }) { mut v =>
+            label(mut v, "mode", "Dados de exemplo", 12.0, ui.FACE_REGULAR, p.warn)
+            v.space()
+            let (name, i): (str, Icon) = if s.dark { ("Usar tema claro", .Sun) } else { ("Usar tema escuro", .Moon) }
+            icon_button(mut v, "theme", name, i, p.muted, p, .ToggleTheme)
+        }
+    }
+}
+
+fn filter_tab(mut v: ui.View<Msg>, key: str, name: str, f: Filter, s: State, p: Palette) {
+    let chosen = s.filter == f
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+        radius: 6.0
+        bg: .Some(if chosen { p.wash(0.12) } else { ui.Color.clear() })
+        hover_bg: .Some(p.wash(if chosen { 0.12 } else { 0.05 }))
+        color: .Some(if chosen { p.text } else { p.muted })
+    })
+    v.button_box(key, name, .Fixed { pt: 78.0 }, .Fixed { pt: 26.0 }, st, .SetFilter(f))
+    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn header(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 12.0 } })
+    v.col("header", ui.Box { h: .Fixed { pt: HEADER_H }, gap: 14.0, style: st }) { mut v =>
+        let running = s.running()
+        v.row("title-row", ui.Box { h: .Fixed { pt: 44.0 }, gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "title", "Containers", 24.0, ui.FACE_SEMIBOLD, p.text)
+            v.describe_heading()
+            label(mut v, "summary", "${running} rodando, ${s.containers.len() - running} parados", 13.0, ui.FACE_REGULAR, p.muted)
+        }
+        v.row("tools", ui.Box { gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.stack("search-box", ui.Box { h: .Fixed { pt: CONTROL }, max_w: 320.0 }) { mut v =>
+                let field = v.style(ui.Style {
+                    font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                    pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 7.0 }
+                    radius: 8.0
+                    bg: .Some(p.raised)
+                    border_w: 1.0
+                    border: .Some(p.line)
+                    color: .Some(if s.query == "" { p.muted } else { p.text })
+                })
+                v.field("search", "Buscar por nome, imagem ou projeto", s.query, ui.FieldSpec { h: .Fixed { pt: CONTROL }, style: field }) { move text => Msg.Search(move text) }
+                let inset = v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+                v.col("lens", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, style: inset }) { mut v => icon(mut v, "glyph", .Search, 16.0, p.muted) }
+            }
+            let rail = v.style(ui.Style { radius: 8.0, pad: ui.Insets.all(3.0), bg: .Some(p.raised) })
+            v.row("filters", ui.Box { w: .Hug, gap: 2.0, style: rail }) { mut v =>
+                filter_tab(mut v, "all", "Todos", .All, s, p)
+                filter_tab(mut v, "running", "Rodando", .Running, s, p)
+                filter_tab(mut v, "stopped", "Parados", .Stopped, s, p)
+            }
+        }
+    }
+}
+
+@derive(Copy) struct Columns { name: f32, cpu: bool, ports: bool }
+
+fn Columns.fit(w: f32) -> Columns {
+    let base = w - SCROLLBAR_W - PAD * 2.0 - 20.0 - STATUS_W - ACTIONS_W - 24.0
+    let with_ports = base - PORTS_W - 12.0
+    let all = with_ports - CPU_W - MEMORY_W - 24.0
+    if all >= MIN_NAME_W { return Columns { name: all, cpu: true, ports: true } }
+    if with_ports >= MIN_NAME_W { return Columns { name: with_ports, cpu: false, ports: true } }
+    Columns { name: std.f32.max(base, 80.0), cpu: false, ports: false }
+}
+
+fn column_titles(mut v: ui.View<Msg>, cols: Columns, p: Palette) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(PAD + 10.0, 0.0) })
+    v.row("columns", ui.Box { h: .Fixed { pt: COLUMNS_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        cell(mut v, "name", "Nome", cols.name, p.muted)
+        cell(mut v, "status", "Estado", STATUS_W, p.muted)
+        if cols.cpu {
+            cell(mut v, "cpu", "CPU", CPU_W, p.muted)
+            cell(mut v, "memory", "Memória", MEMORY_W, p.muted)
+        }
+        if cols.ports { cell(mut v, "ports", "Portas", PORTS_W, p.muted) }
+    }
+    let line = v.style(ui.Style { bg: .Some(p.line) })
+    v.rect("columns-line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+}
+
+fn status_mark(mut v: ui.View<Msg>, st: Status, w: ui.Sizing, p: Palette) {
+    let ink = p.status(st)
+    v.row("status", ui.Box { w, gap: 7.0, align: .Center }) { mut v =>
+        let dot = if st is .Stopped {
+            v.style(ui.Style { corners: .Circle, border_w: 1.5, border: .Some(ink) })
+        } else {
+            v.style(ui.Style { corners: .Circle, bg: .Some(ink) })
+        }
+        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+        label(mut v, "label", st.label(), 12.5, ui.FACE_MEDIUM, ink)
+    }
+}
+
+fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
+    let project = s.projects[at]
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 6.0, top: 8.0, right: PAD, bottom: 0.0 }, hover_bg: .Some(p.wash(0.03)) })
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: GROUP_H }, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.ToggleProject(at))
+        v.describe_label(project.name)
+        v.describe(if project.open { ui.EXPANDED } else { 0u8 }, "")
+        icon(mut v, "chevron", if project.open { .ChevronDown } else { .ChevronRight }, 14.0, p.muted)
+        label(mut v, "name", project.name, 13.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "count", "${project.running} de ${project.total} rodando", 12.0, ui.FACE_REGULAR, p.muted)
+    }
+}
+
+fn run_button(mut v: ui.View<Msg>, at: u64, c: Container, p: Palette) {
+    if c.status.is_active() {
+        icon_button(mut v, "run", "Parar ${c.name}", .Square, p.muted, p, .ToggleRun(at))
+    } else {
+        icon_button(mut v, "run", "Iniciar ${c.name}", .Play, p.ok, p, .ToggleRun(at))
+    }
+}
+
+fn item_row(mut v: ui.View<Msg>, ix: u64, at: u64, cols: Columns, s: State, p: Palette) {
+    let c = s.containers[at]
+    let chosen = s.selected == .Some(at)
+    let outer = v.style(ui.Style { pad: ui.Insets.xy(PAD, 1.0) })
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: ITEM_H }, style: outer }) { mut v =>
+        let st = v.style(ui.Style {
+            radius: 8.0
+            pad: ui.Insets.xy(10.0, 0.0)
+            bg: .Some(if chosen { p.wash(0.09) } else { ui.Color.clear() })
+            hover_bg: .Some(p.wash(if chosen { 0.09 } else { 0.045 }))
+        })
+        v.row("line", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
+            v.on_click(.Pick(at))
+            v.describe_label(c.name)
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, c.status.label())
+            v.col("name", ui.Box { w: .Fixed { pt: cols.name }, gap: 2.0 }) { mut v =>
+                let name = fit(mut v, c.name, ui.Font.sized(13.5, ui.FACE_MEDIUM), cols.name)
+                let image = fit(mut v, c.image, ui.Font.sized(12.0, ui.FACE_REGULAR), cols.name)
+                label(mut v, "title", name, 13.5, ui.FACE_MEDIUM, p.text)
+                label(mut v, "image", image, 12.0, ui.FACE_REGULAR, p.muted)
+            }
+            status_mark(mut v, c.status, .Fixed { pt: STATUS_W }, p)
+            let live = c.status.is_active()
+            if cols.cpu {
+                cell(mut v, "cpu", if live { percent(c.cpu) } else { "–" }, CPU_W, if live { p.text } else { p.muted })
+                cell(mut v, "memory", if live { megabytes(c.memory_mb) } else { "–" }, MEMORY_W, if live { p.text } else { p.muted })
+            }
+            if cols.ports { cell(mut v, "ports", if c.ports == "" { "–" } else { c.ports }, PORTS_W, p.muted) }
+            v.row("actions", ui.Box { w: .Fixed { pt: ACTIONS_W }, gap: 4.0 }) { mut v =>
+                run_button(mut v, at, c, p)
+                if live { icon_button(mut v, "restart", "Reiniciar ${c.name}", .RotateCw, p.muted, p, .Restart(at)) }
+            }
+        }
+    }
+}
+
+fn scrollbar(mut v: ui.View<Msg>, s: State, view_h: f32, p: Palette) {
+    if s.content_h <= view_h { return }
+    let thumb = std.f32.max(28.0, view_h * view_h / s.content_h)
+    let y = s.clamped(s.scroll, view_h) / (s.content_h - view_h) * (view_h - thumb)
+    v.col("rail", ui.Box { w: .Fixed { pt: SCROLLBAR_W }, h: .Fill }) { mut v =>
+        v.decorative()
+        v.spacer("above", .Fill, .Fixed { pt: y })
+        let st = v.style(ui.Style { bg: .Some(p.wash(0.22)), radius: 3.0 })
+        v.rect("thumb", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: thumb }, style: st })
+    }
+}
+
+fn notice(mut v: ui.View<Msg>, title: str, detail: str, p: Palette) {
+    v.col("notice", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "title", title, 16.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "detail", detail, 13.0, ui.FACE_REGULAR, p.muted)
+    }
+}
+
+fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
+    header(mut v, s, p)
+    let cols = Columns.fit(w)
+    column_titles(mut v, cols, p)
+    if s.rows.len() == 0u64 {
+        notice(mut v, "Nada por aqui", "Nenhum container combina com a busca e o filtro.", p)
+        return
+    }
+    let view_h = std.f32.max(0.0, v.height() - HEADER_H - COLUMNS_H - 1.0)
+    let at = s.window(view_h)
+    v.row("body", ui.Box { h: .Fixed { pt: view_h } }) { mut v =>
+        v.list("rows", ui.Box { w: .Fixed { pt: std.f32.max(w - SCROLLBAR_W, 0.0) }, h: .Fill }, at) { mut v =>
+            for ix in at.first..at.end {
+                match s.rows[ix] {
+                    .Group { project } => group_row(mut v, ix, project, s, p)
+                    .Item { at: item } => item_row(mut v, ix, item, cols, s, p)
+                }
+            }
+        }
+        scrollbar(mut v, s, view_h, p)
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel { dy, .. } { .Send(.Scroll { dy, view_h }) } else { .Pass }
+    }
+}
+
+fn plot_y(seed: u64, i: u64, level: f32, top: f32, h: f32) -> f32 {
+    h - 2.0 - std.f32.min(1.0, sample_history(seed, i, level) / top) * (h - 4.0)
+}
+
+fn chart(mut v: ui.View<Msg>, key: str, title: str, value: str, seed: u64, level: f32, top: f32, ink: ui.Color, p: Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.raised), radius: 10.0, pad: ui.Insets.all(12.0) })
+    v.col(key, ui.Box { gap: 8.0, style: st }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            label(mut v, "title", title, 12.5, ui.FACE_MEDIUM, p.muted)
+            v.space()
+            label(mut v, "value", value, 15.0, ui.FACE_SEMIBOLD, p.text)
+        }
+        let size = ui.Size { w: DETAIL_W - 64.0, h: 48.0 }
+        v.canvas_static("plot", size) { mut c =>
+            let step = size.w / (HISTORY - 1u64).to_f32()
+            let line = ui.canvas.StrokeStyle { width: 1.75, ink, caps: ui.CAP_ROUND }
+            for i in 1u64..HISTORY {
+                let a = ui.canvas.Pt.new((i - 1u64).to_f32() * step, plot_y(seed, i - 1u64, level, top, size.h))
+                let b = ui.canvas.Pt.new(i.to_f32() * step, plot_y(seed, i, level, top, size.h))
+                let a0 = ui.canvas.Pt.new(a.x, size.h)
+                let b0 = ui.canvas.Pt.new(b.x, size.h)
+                let near = ink.with_alpha(0.22)
+                let far = ink.with_alpha(0.02)
+                c.tri(a, b, a0, near, near, far, 0u32)
+                c.tri(b, b0, a0, near, far, far, 0u32)
+                c.line(a, b, line)
+            }
+        }
+        v.describe_image("${title}: ${value}")
+    }
+}
+
+fn fact(mut v: ui.View<Msg>, key: str, name: str, value: str, p: Palette) {
+    v.row(key, ui.Box { h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        label(mut v, "name", name, 12.5, ui.FACE_REGULAR, p.muted)
+        v.space()
+        let shown = fit(mut v, value, ui.Font.sized(12.5, ui.FACE_MEDIUM), DETAIL_W - 140.0)
+        label(mut v, "value", shown, 12.5, ui.FACE_MEDIUM, p.text)
+    }
+}
+
+fn detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
+    let c = s.containers[at]
+    let live = c.status.is_active()
+    let st = v.style(ui.Style { bg: .Some(p.side), pad: ui.Insets.all(20.0), fade_enter: true })
+    v.col("detail", ui.Box { w: .Fixed { pt: DETAIL_W }, h: .Fill, gap: 16.0, style: st }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            v.col("names", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                let name = fit(mut v, c.name, ui.Font.sized(17.0, ui.FACE_SEMIBOLD), DETAIL_W - 80.0)
+                label(mut v, "name", name, 17.0, ui.FACE_SEMIBOLD, p.text)
+                v.describe_heading()
+                status_mark(mut v, c.status, .Hug, p)
+            }
+            icon_button(mut v, "close", "Fechar detalhes", .X, p.muted, p, .Close)
+        }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            if live {
+                text_button(mut v, "run", "Parar", p.raised, p.text, .Fill, .ToggleRun(at))
+                text_button(mut v, "restart", "Reiniciar", p.raised, p.text, .Fill, .Restart(at))
+            } else {
+                text_button(mut v, "run", "Iniciar", p.brand, ui.Color.from_rgb(0xffffffu32, 1.0), .Fill, .ToggleRun(at))
+            }
+        }
+        if live {
+            chart(mut v, "cpu", "CPU", percent(c.cpu), at, c.cpu, std.f32.min(CPU_SCALE, c.cpu * 1.6 + 1.0), p.info, p)
+            chart(mut v, "memory", "Memória", megabytes(c.memory_mb), at + 3u64, c.memory_mb, c.memory_mb * 1.6 + 1.0, p.ok, p)
+        }
+        v.col("facts", ui.Box {}) { mut v =>
+            fact(mut v, "image", "Imagem", c.image, p)
+            fact(mut v, "project", "Projeto", s.projects[c.project].name, p)
+            fact(mut v, "ports", "Portas", if c.ports == "" { "Nenhuma" } else { c.ports }, p)
+        }
+        v.space()
+        if s.confirm_remove {
+            label(mut v, "ask", "Remover este container de vez?", 13.0, ui.FACE_MEDIUM, p.text)
+            v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                text_button(mut v, "cancel", "Cancelar", p.raised, p.text, .Fill, .CancelRemove)
+                text_button(mut v, "remove", "Remover", p.danger.with_alpha(0.18), p.danger, .Fill, .Remove(at))
+            }
+        } else {
+            text_button(mut v, "ask-remove", "Remover container", ui.Color.clear(), p.danger, .Fill, .AskRemove)
+        }
+    }
+}
+
+priv fn shortcuts(mut v: ui.View<Msg>) {
+    let mac = std.os.target() is .MacOs
+    v.key(.Char { ch: 102u32 }, ui.Mods { cmd: mac, ctrl: !mac }, .FocusSearch)
+    v.key(.Down, ui.Mods {}, .Step(1i64))
+    v.key(.Up, ui.Mods {}, .Step(-1i64))
+    v.key(.Escape, ui.Mods {}, .Close)
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = Palette.of(s.dark)
+    let st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.text) })
+    let on_list = s.screen is .Containers
+    let open: Option<u64> = if on_list { s.selected } else { .None }
+    let w = v.width() - SIDE_W - (if open is .Some(_) { DETAIL_W } else { 0.0 })
+    v.row("root", ui.Box { h: .Fill, style: st }) { mut v =>
+        sidebar(mut v, s, p)
+        v.col("main", ui.Box { w: .Fixed { pt: std.f32.max(w, 0.0) }, h: .Fill }) { mut v =>
+            if on_list {
+                shortcuts(mut v)
+                containers(mut v, s, w, p)
+            } else {
+                notice(mut v, "Ainda não está pronto", "Esta tela chega na fase 2 do projeto.", p)
+            }
+        }
+        if open is .Some(at) { detail(mut v, at, s, p) }
+    }
+}
