@@ -372,7 +372,7 @@ fn when_text(iso: str) -> str {
     let out = ""
     for c in iso.chars() {
         if c == '.' || c == 'Z' { break }
-        out.push_char(if c == 'T' { ' ' } else { c })
+        if c == 'T' { out.push(" ") } else { out.push_char(c) }
     }
     if out == "" || out.starts_with("0001") { "Nunca" } else { "$out (UTC)" }
 }
