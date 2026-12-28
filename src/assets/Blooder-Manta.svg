@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="145 670 351 492" role="img" aria-labelledby="blooder-title">
+  <title id="blooder-title">Blooder — arraia em uma gota vermelha</title>
+  <defs>
+    <linearGradient id="blood" gradientUnits="userSpaceOnUse" x1="225" y1="945" x2="443" y2="823">
+      <stop stop-color="#ef000e"/><stop offset=".43" stop-color="#ff0016"/><stop offset=".75" stop-color="#df0008"/><stop offset="1" stop-color="#940004"/>
+    </linearGradient>
+    <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="246" y1="774" x2="292" y2="817">
+      <stop stop-color="#ffb1ab"/><stop offset=".5" stop-color="#ff504f"/><stop offset="1" stop-color="#ff1827" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="left" gradientUnits="userSpaceOnUse" x1="163" y1="970" x2="300" y2="1100">
+      <stop stop-color="#ef0006"/><stop offset="1" stop-color="#410003"/>
+    </linearGradient>
+    <linearGradient id="right" gradientUnits="userSpaceOnUse" x1="475" y1="973" x2="335" y2="1118">
+      <stop stop-color="#d50005"/><stop offset="1" stop-color="#340002"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0%" y2="100%"><stop stop-color="#ff2533"/><stop offset="0.36" stop-color="#fa0010"/></linearGradient>
+  </defs>
+  <path fill="url(#blood)" d="M327.5 677C299 753 139 829 154 972L163 972C173 909 274 928 271 870Q268 883 261 886C246 858 305 827 305 855C300 844 280 854 286 868C294 886 357 885 364 867C370 853 351 845 346 855C344 827 403 857 388 886Q381 884 378 870C376 926 468 907 480 972L486 978Q503 899 404 779C371 740 339 709 327.5 677Z"/>
+  <path fill="url(#shine)" d="M327.5 677C299 753 139 829 154 972C175 886 325 840 327.5 677Z"/>
+  <path fill="url(#left)" d="M154 971C161 1045 220 1105 292 1117C358 1020 222 927 154 972Z"/>
+  <path fill="url(#right)" d="M481 971C420 932 343 993 330 1045Q325 1087 301 1118C383 1129 469 1065 486 978Z"/>
+  <path id="tail" fill="url(#rim)" d="M154 972L163 972C186 938 292 938 315 1021C331 1081 303 1119 261 1156C405 1007 176 943 154 972Z"/>
+  <path id="wing" fill="url(#rim)" d="M480 971C452 938 342 936 331 1037Q329 1063 321 1084C340 986 444 951 486 978L480 971Z"/>
+</svg>

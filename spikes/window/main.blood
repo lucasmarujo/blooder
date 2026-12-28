@@ -1,5 +1,10 @@
 namespace window
 
+@target(os: "windows")
+priv extern service EnvSys {
+    fn set_environment_variable(name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "SetEnvironmentVariableA"
+}
+
 const DEFAULT_ROWS: u64 = 1000u64
 
 @derive(Copy, Eq) pub enum Msg { Select(u64) }
@@ -41,8 +46,13 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     move cmds
 }
 
+priv fn use_grayscale_text() needs { EnvSys } {
+    if std.os.target() is .Windows { let _ = EnvSys.set_environment_variable(c"BLOOD_UI_CLEARTYPE", c"0") }
+}
+
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemEnv } {
+    provide { ui.WindowHost, std.sys.SystemEnv, EnvSys } {
+        use_grayscale_text()
         let args = std.os.args()
         let rows = if args.len() == 1 { std.num.parse_u64(args[0]) ?? DEFAULT_ROWS } else { DEFAULT_ROWS }
         ui.run("Blooder", 720.0, 520.0, State { rows }, draw, on)

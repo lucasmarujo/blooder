@@ -4,7 +4,7 @@ Medido em 28/12/2026 num Windows 11 com Intel Core 7 150U, 32 GB de memória, Bl
 
 ## Resumo
 
-O caminho escolhido funciona no Windows: janela nativa, conversa com o Docker por named pipe, fluxo de eventos e terminal interativo, sem arquivo C no Blooder. No Linux, o cliente funciona por socket Unix. O macOS ainda não foi testado.
+O caminho escolhido funciona no Windows: janela nativa, conversa com o Docker por named pipe, fluxo de eventos e terminal interativo, sem arquivo C no Blooder. No Linux, a janela abre e o cliente funciona por socket Unix. O macOS ainda não foi testado.
 
 ## Provas
 
@@ -16,22 +16,33 @@ O caminho escolhido funciona no Windows: janela nativa, conversa com o Docker po
 | 500 conexões a `/events` abertas e canceladas | Sem vazamento: handles de 54 para 52, memória parada em 2.224 KB |
 | `exec` interativo | Passou. Status 101, comando enviado e resposta lida |
 | `/_ping` por socket Unix no Linux | Passou num container Debian 13, contra o motor do Docker Desktop |
-| Janela no Linux | Não testada |
+| Janela com 1.000 linhas no Linux | Passou num container Debian 13, com X11 virtual e Vulkan por software. Falta testar com placa de vídeo e Wayland |
 | Tudo no macOS | Não testado. Precisa de um Mac |
 
 ## Janela no Windows
 
 Mediana de 3 execuções. "Abrir" vai do início do processo até a janela existir, não até o primeiro desenho.
 
-| Linhas | Memória privada | Abrir |
-|---|---|---|
-| 10 | 119 MB | 643 ms |
-| 50 | 122 MB | 677 ms |
-| 1.000 | 160 MB | 597 ms |
+| Linhas | ClearType ligado | ClearType desligado | Abrir, com ele desligado |
+|---|---|---|---|
+| 50 | 122 MB | 73 MB | 648 ms |
+| 1.000 | 160 MB | 112 MB | 647 ms |
 
-Parada por 10 segundos, com 1.000 linhas, a janela usou 31 ms de CPU.
+Parada por 10 segundos, com 1.000 linhas e ClearType ligado, a janela usou 31 ms de CPU.
 
-**As metas de 100 MB e 500 ms ainda não foram atingidas.** Quase toda a memória aparece já com 10 linhas, então vem da base da biblioteca `ui` e do Direct3D 12. A lista desta prova cria todas as linhas; o app deve usar a lista virtual (`v.list`).
+**A meta de 100 MB com 50 containers foi atingida nesta janela de teste. A de 500 ms, não.** O tempo variou entre rodadas, de cerca de 600 a 1.600 ms.
+
+### De onde vem a memória
+
+- **ClearType:** perto de 48 MB. A biblioteca `ui` guarda cópias de uma imagem de letras de 2048 x 2048 com 4 bytes por ponto.
+- **Direct3D 12:** cerca de 32 MB num programa mínimo com a placa Intel, e 88 MB com a NVIDIA. A `ui` já escolhe a placa mais econômica.
+- **Linhas:** 950 linhas a mais custam cerca de 39 MB. O app deve usar a lista virtual (`v.list`).
+
+**Decisão:** desligar o ClearType no Blooder com `BLOOD_UI_CLEARTYPE=0`, definido pelo próprio programa antes de abrir a janela. O texto continua suavizado, em tons de cinza. Essa variável é um detalhe interno da `ui`, então precisa ser conferida a cada atualização do Blood.
+
+### Tempo para abrir
+
+Criar só o dispositivo Direct3D 12 na placa Intel levou de 193 a 240 ms, quase metade da meta. O resto ainda precisa ser investigado na fase 4.
 
 ## Docker Desktop
 
@@ -60,9 +71,8 @@ Serve para comandos, logs e terminal. Como abrir um processo custa 152 ms, o age
 ## Falta para fechar a fase
 
 - [ ] Num Mac com Apple Silicon e macOS 15 ou mais novo: janela, socket Unix e máquina virtual.
-- [ ] Janela no Linux, com Vulkan e `wgpu-native`.
+- [ ] Janela no Linux num computador real, com placa de vídeo e Wayland.
 - [ ] Tempo de partida do Docker Desktop.
-- [ ] Descobrir quanto da memória da janela pode ser reduzido.
 
 ## Como repetir
 

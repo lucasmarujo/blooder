@@ -167,7 +167,8 @@ Resultados em [`fase-0.md`](fase-0.md).
 - [ ] Instalar o Blood 0.0.26 no macOS.
 - [x] Criar `workspace.blood`, com arquivos em LF e `.blood/` fora do Git.
 - [x] Abrir uma janela do `ui` com uma lista de 1.000 linhas no Windows.
-- [ ] Abrir a mesma janela no macOS e no Linux.
+- [x] Abrir a mesma janela no Linux.
+- [ ] Abrir a mesma janela no macOS.
 - [x] Chamar `/_ping` por socket Unix no Linux.
 - [ ] Chamar `/_ping` por socket Unix no macOS.
 - [x] Chamar `/_ping` por named pipe no Windows, pela FFI.
@@ -244,14 +245,14 @@ Resultados em [`fase-0.md`](fase-0.md).
 | Máquina virtual no macOS pelo Blood | Provar na fase 0. Alternativa: um auxiliar pequeno em Objective-C |
 | Dependências gráficas no Linux | Empacotar `wgpu-native`, com licença conferida |
 | Ganho menor que o esperado | Medir cedo e não prometer sem número |
-| Semelhança com a marca do Docker | Desenho próprio, sem copiar a baleia deles, e aviso de projeto independente |
+| Semelhança com a marca do Docker | Desenho próprio, sem baleia, e aviso de projeto independente |
 
 ## 11. Marca
 
 - **Nome:** Blooder.
-- **Mascote:** baleia vermelha em forma de gota de sangue, mergulhando. A ponta da gota é a cauda.
-- **Diferença do Docker:** desenho original, sem contêineres nas costas. As [regras de marca da Docker](https://www.docker.com/legal/trademark-guidelines/) restringem versões alteradas da baleia deles.
-- **Arquivo atual:** [`assets/blooder.svg`](assets/blooder.svg), primeira versão.
+- **Mascote:** arraia-manta dentro de uma gota de sangue vermelha.
+- **Diferença do Docker:** outro animal e outro desenho. As [regras de marca da Docker](https://www.docker.com/legal/trademark-guidelines/) restringem versões alteradas da baleia deles.
+- **Arquivo oficial:** [`src/assets/Blooder-Manta.svg`](../src/assets/Blooder-Manta.svg).
 
 ## 12. Em aberto
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/blooder.svg" alt="Blooder: uma baleia vermelha em forma de gota de sangue" width="180">
+<img src="src/assets/Blooder-Manta.svg" alt="Blooder: uma arraia em uma gota vermelha" width="180">
 
 # Blooder
 
@@ -52,7 +52,7 @@ Detalhes, riscos e critérios de pronto em [docs/planejamento.md](docs/planejame
 
 ## Licença
 
-**Todos os direitos reservados.** O repositório é público só para leitura. Ninguém pode copiar, usar, modificar, distribuir ou vender nada deste projeto, nem pagando. Não há licença comercial. Leia a [LICENSE](LICENSE).
+**Todos os direitos reservados.** Ninguém pode copiar, usar, modificar, distribuir ou vender nada deste projeto, nem pagando. Não há licença comercial. Leia a [LICENSE](LICENSE).
 
 ## Aviso
 
