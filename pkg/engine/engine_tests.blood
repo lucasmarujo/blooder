@@ -25,3 +25,18 @@ test "a file is known by its sum" {
         assert (try sum_of("/d/b")) is .Err(_)
     }
 }
+
+test "limits become safe words for the boot script" {
+    assert Config.standard().line() == "wsl.exe -d blooder --exec /usr/local/bin/blooder-boot 600 max max"
+    let c = Config { dormir_min: .Some(0u64), memoria_gb: 4u64, cpus: 2u64 }
+    assert c.line().ends_with("blooder-boot 0 4G 200000")
+}
+
+test "limits are saved, and a broken file means the standard ones" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let c = Config { dormir_min: .Some(30u64), memoria_gb: 8u64, cpus: 0u64 }
+        assert save_config("/h", c) && load_config("/h") == c
+        std.sys.write_text("/h/motor.json", "nada")?
+        assert load_config("/h") == Config.standard()
+    }
+}

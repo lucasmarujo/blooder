@@ -1,9 +1,12 @@
 namespace engine
 
 pub const PIPE: str = r"\\.\pipe\blooder_engine"
+const CONTROL: str = r"\\.\pipe\blooder_control"
 const LISTENERS: u64 = 8u64
 const FOREVER: u32 = 0xFFFF_FFFFu32
 const CHANNEL_KEY: u64 = 0u64
+const CONTROL_KEY: u64 = 0xFFFF_FFFF_FFFFu64
+const IDLE_CODE: u32 = 3u32
 const MAX_TRIES: u64 = 5u64
 const MAX_PAUSE_S: u64 = 30u64
 const STEADY_NS: u64 = 60_000_000_000u64
@@ -31,7 +34,8 @@ linear struct Peer {
 linear struct Host {
     port: u64
     security: u64
-    child: Child
+    line: str
+    child: Child = Child {}
     reads: Slot
     writes: Slot
     writing: bool = false
@@ -43,9 +47,12 @@ linear struct Host {
     last: u32 = 0u32
     ready: bool = false
     lost: bool = false
+    asked: bool = false
+    control: u64
+    knocks: Slot
 }
 
-@derive(Copy, Eq, Show) pub enum Stopped { Asked, Crashed }
+@derive(Copy, Eq, Show) pub enum Stopped { Asked, Crashed, Idle }
 
 fn Host.find(h: Host, key: u64) -> Option<u64> {
     for i in 0..h.peers.len() { if h.peers[i].key == key { return .Some(i) } }
@@ -142,7 +149,7 @@ priv fn Host.obey(mut h: Host, f: bridge.Frame) fails { bridge.BadFrame } {
 }
 
 priv fn Host.flush(mut h: Host) needs { HostSys } fails { std.sys.IoError } {
-    if h.writing || h.sent == h.out.len() { return }
+    if h.child.process == 0u64 || h.writing || h.sent == h.out.len() { return }
     let end = std.num.min(h.sent + bridge.MAX_BODY, h.out.len())
     h.writing = h.writes.write(h.child.input, h.out.view_of()[h.sent..end])?
     if !h.writing { h.lost = true }
@@ -191,19 +198,36 @@ priv fn Host.channel_written(mut h: Host, end: Ended) {
 
 priv fn Host.turn(mut h: Host) needs { HostSys } fails { std.sys.IoError, bridge.BadFrame } {
     if next_done(h.port, FOREVER)? is .Some(done) {
-        if done.key == CHANNEL_KEY {
+        if done.key == CONTROL_KEY {
+            h.asked = true
+            h.lost = true
+        } else if done.key == CHANNEL_KEY {
             if done.op == h.writes.at { h.channel_written(done.end) } else { h.take_channel(done.end)? }
         } else if h.find(done.key) is .Some(i) {
             if h.peers[i].open || h.peers[i].broken { h.peers[i].finished(done.op, done.end, mut h.chunk, mut h.out) } else if done.end is .Bytes(_) { h.open(i)? } else { h.peers[i].broken = true; h.listen(false)? }
         }
     }
     h.sweep()?
+    if h.child.process == 0u64 && h.wanted() { h.wake()? }
     h.flush()?
 }
 
-priv fn Host.work(mut h: Host) needs { HostSys } fails { std.sys.IoError, bridge.BadFrame } {
+fn Host.wanted(h: Host) -> bool {
+    for i in 0..h.peers.len() { if h.peers[i].open { return true } }
+    false
+}
+
+priv fn Host.wake(mut h: Host) needs { HostSys } fails { std.sys.IoError } {
+    h.child = Child.start(h.line, h.security)?
+    let _ = HostSys.join_port(h.child.input, h.port, CHANNEL_KEY, 0u32)
+    let _ = HostSys.join_port(h.child.output, h.port, CHANNEL_KEY, 0u32)
+    if !h.reads.read(h.child.output, bridge.MAX_BODY)? { h.lost = true }
+}
+
+priv fn Host.work(mut h: Host, asleep: bool) needs { HostSys } fails { std.sys.IoError, bridge.BadFrame } {
     for i in 0..LISTENERS { h.listen(i == 0u64)? }
-    if !h.reads.read(h.child.output, bridge.MAX_BODY)? { return }
+    if accept(h.control, h.knocks)? { h.asked = true; return }
+    if !asleep { h.wake()? }
     while !h.lost { h.turn()? }
 }
 
@@ -217,16 +241,18 @@ fn Host.new(line: str) -> Host needs { HostSys } fails { std.sys.IoError } {
     errdefer reads.free()
     let writes = Slot.new()?
     errdefer writes.free()
-    let child = Child.start(line, security)?
-    let _ = HostSys.join_port(child.input, port, CHANNEL_KEY, 0u32)
-    let _ = HostSys.join_port(child.output, port, CHANNEL_KEY, 0u32)
-    Host { port, security, child, reads, writes, out: std.bytes.Bytes.new(), decoder: bridge.Decoder.new(), chunk: Vec.filled<u8>(bridge.MAX_BODY, 0u8) }
+    let knocks = Slot.new()?
+    errdefer knocks.free()
+    let control = listen(CONTROL, security, true)?
+    let _ = HostSys.join_port(control, port, CONTROL_KEY, 0u32)
+    Host { port, security, line: line.clone(), control, knocks, reads, writes, out: std.bytes.Bytes.new(), decoder: bridge.Decoder.new(), chunk: Vec.filled<u8>(bridge.MAX_BODY, 0u8) }
 }
 
 fn Host.end(move h: Host) -> Stopped needs { HostSys } {
     for i in 0..h.peers.len() { if !h.peers[i].broken { shut(h.peers[i].pipe) } }
-    let Host { port, security, child, reads, writes, peers, .. } = move h
+    let Host { port, security, child, reads, writes, peers, asked, knocks, control, .. } = move h
     let code = child.finish(EXIT_WAIT_MS)
+    shut(control)
     while (try next_done(port, DRAIN_MS)) is .Ok(.Some(_)) {}
     for p in move peers {
         let Peer { reads: r, writes: w, .. } = move p
@@ -234,15 +260,16 @@ fn Host.end(move h: Host) -> Stopped needs { HostSys } {
         w.free()
     }
     shut(port)
+    knocks.free()
     reads.free()
     writes.free()
     let _ = HostSys.local_free(security)
-    if code == 0u32 { .Asked } else { .Crashed }
+    if asked { .Asked } else if code == IDLE_CODE { .Idle } else { .Crashed }
 }
 
-pub fn serve(line: str) -> Stopped needs { HostSys } fails { std.sys.IoError } {
+fn serve(line: str, asleep: bool) -> Stopped needs { HostSys } fails { std.sys.IoError } {
     let h = Host.new(line)?
-    let done: Option<()> = try h.work()
+    let done: Option<()> = try h.work(asleep)
     let end = h.end()
     if done is .None { return .Crashed }
     end
@@ -250,11 +277,15 @@ pub fn serve(line: str) -> Stopped needs { HostSys } fails { std.sys.IoError } {
 
 fn pause_s(tries: u64) -> u64 { if tries < 5u64 { 1u64 << tries } else { MAX_PAUSE_S } }
 
-pub fn keep_serving(line: str) -> bool needs { HostSys, std.sys.Clock } fails { std.sys.IoError } {
+pub fn keep_serving(home: str) -> bool needs { HostSys, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let tries = 0u64
+    let asleep = false
     while tries < MAX_TRIES {
         let began = std.sys.Clock.now()
-        if serve(line)? is .Asked { return true }
+        let end = serve(load_config(home).line(), asleep)?
+        if end is .Asked { return true }
+        asleep = end is .Idle
+        if asleep { tries = 0u64; continue }
         if std.sys.Clock.now() - began > STEADY_NS { tries = 0u64 }
         std.sys.Clock.sleep(std.time.seconds(pause_s(tries).to_i64()))
         tries += 1u64

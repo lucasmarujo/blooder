@@ -1,0 +1,36 @@
+namespace engine
+
+const CONFIG_FILE: str = "motor.json"
+const MAX_SLEEP_MIN: u64 = 1440u64
+const MAX_MEMORY_GB: u64 = 1024u64
+const MAX_CPUS: u64 = 512u64
+const CPU_PERIOD: u64 = 100000u64
+pub const DEFAULT_SLEEP_MIN: u64 = 10u64
+
+@derive(std.Json, Copy, Eq, Show) pub struct Config {
+    @std.Json(default: true) pub dormir_min: Option<u64>
+    @std.Json(default: true) pub memoria_gb: u64
+    @std.Json(default: true) pub cpus: u64
+}
+
+pub fn Config.standard() -> Config { Config { dormir_min: .None, memoria_gb: 0u64, cpus: 0u64 } }
+
+pub fn Config.sleep_min(c: Config) -> u64 { std.num.min(c.dormir_min ?? DEFAULT_SLEEP_MIN, MAX_SLEEP_MIN) }
+
+pub fn load_config(home: str) -> Config needs { std.sys.Fs } {
+    std.json.decode<Config>(std.sys.Fs.read_text(std.path.join(home, CONFIG_FILE)) ?? "") ?? Config.standard()
+}
+
+pub fn save_config(home: str, c: Config) -> bool needs { std.sys.Fs } {
+    let saved = try {
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.write_text(std.path.join(home, CONFIG_FILE), std.json.encode(c))?
+    }
+    saved is .Ok(_)
+}
+
+fn Config.line(c: Config) -> str {
+    let memory = if c.memoria_gb == 0u64 { "max" } else { "${std.num.min(c.memoria_gb, MAX_MEMORY_GB)}G" }
+    let cpu = if c.cpus == 0u64 { "max" } else { "${std.num.min(c.cpus, MAX_CPUS) * CPU_PERIOD}" }
+    "wsl.exe -d $DISTRO --exec $BOOT ${c.sleep_min() * 60u64} $memory $cpu"
+}

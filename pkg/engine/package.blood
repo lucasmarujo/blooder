@@ -21,6 +21,7 @@ Package {
             "memcpy",
             "lstrlenW",
             "CreateProcessW",
+            "WaitNamedPipeW",
             "GetModuleFileNameW",
             "WaitForSingleObject",
             "GetExitCodeProcess",

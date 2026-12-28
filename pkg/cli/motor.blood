@@ -6,9 +6,14 @@ const WAIT_TRIES: u64 = 480u64
 const WAIT_MS: i64 = 250i64
 const STOP_TRIES: u64 = 80u64
 
-fn places(program: str, local: str) -> engine.Places {
-    let folder = std.path.parent(program) ?? ""
-    engine.Places { shipped: std.path.join(folder, "engine"), home: std.path.join(local, "Blooder") }
+fn places(program: str, home: str) -> engine.Places {
+    engine.Places { shipped: std.path.join(std.path.parent(program) ?? "", "engine"), home: home.clone() }
+}
+
+priv fn home() -> str needs { std.sys.Env } fails { engine.Trouble } {
+    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if local == "" { fail engine.Trouble { message: "O Windows não disse onde guardar os arquivos (LOCALAPPDATA)." } }
+    std.path.join(local, "Blooder")
 }
 
 priv fn alive(quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io } {
@@ -27,10 +32,9 @@ priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.
 }
 
 priv fn start(program: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
-    if local == "" { fail engine.Trouble { message: "O Windows não disse onde guardar os arquivos (LOCALAPPDATA)." } }
-    if alive(quit) { return say("O motor já está ligado.")? }
-    install(places(program, local))?
+    let at = places(program, home()?)
+    if engine.present() && alive(quit) { return say("O motor já está ligado.")? }
+    install(at)?
     say("Ligando o motor...")?
     engine.launch("\"$program\" serve")?
     for _ in 0..WAIT_TRIES {
@@ -40,11 +44,10 @@ priv fn start(program: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, e
     fail engine.Trouble { message: "O motor não respondeu. Rode: blooder doctor" }
 }
 
-priv fn stop(quit: std.sync.Atomic<u32>) needs { docker_api.Io, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    if engine.installed()? is .No || !engine.running() { return say("O motor já está desligado.")? }
-    engine.ask_stop()?
+priv fn stop() needs { engine.HostSys, std.sys.Clock, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+    if !engine.ask_stop() { return say("O motor já está desligado.")? }
     for _ in 0..STOP_TRIES {
-        if !engine.running() { return say("Motor desligado.")? }
+        if !engine.present() { return say("Motor desligado.")? }
         std.sys.Clock.sleep(std.time.millis(WAIT_MS))
     }
     fail engine.Trouble { message: "O motor não desligou a tempo. Tente de novo." }
@@ -52,7 +55,7 @@ priv fn stop(quit: std.sync.Atomic<u32>) needs { docker_api.Io, std.sys.Clock, s
 
 fn check_line(good: bool, name: str, fix: str) -> str { if good { "[ok]   $name" } else { "[erro] $name. $fix" } }
 
-priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
     let wsl = try engine.Step.CheckWsl.run(engine.Places { shipped: "", home: "" })
     if wsl is .Err(e) {
         say(check_line(false, "WSL", e.message))?
@@ -62,27 +65,27 @@ priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, std.sys.
     let have = engine.installed()?
     say(check_line(have is .Yes, "Motor instalado", if have is .Old { "A versão é antiga. Rode: blooder start" } else { "Rode: blooder start" }))?
     if have is .No { return 1u8 }
-    let up = engine.running()
+    let up = engine.present()
     say(check_line(up, "Motor ligado", "Rode: blooder start"))?
-    let answers = alive(quit)
+    let answers = up && alive(quit)
     say(check_line(answers, "Motor respondendo", "Veja as últimas linhas do motor aqui embaixo."))?
     if up && !answers { say(engine.last_words()?)? }
     if have is .Yes && up && answers { 0u8 } else { 1u8 }
 }
 
-priv fn remove(word: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+priv fn remove(word: str) needs { engine.HostSys, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
     if engine.installed()? is .No { return say("O motor do Blooder não está instalado.")? }
     if word != ERASE_WORD { return say("Isto apaga TODOS os containers, imagens e volumes do motor do Blooder. Não tem volta.\nSe é isso mesmo, rode: blooder remove $ERASE_WORD")? }
-    stop(quit)?
+    stop()?
     engine.erase()?
     say("Motor apagado.")?
 }
 
 priv fn obey(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
     let quit = std.sync.Atomic.new<u32>(0u32)
-    if args[0] == "serve" { return if engine.keep_serving(engine.serve_line())? { 0u8 } else { 1u8 } }
+    if args[0] == "serve" { return if engine.keep_serving(home()?)? { 0u8 } else { 1u8 } }
     if args[0] == "doctor" { return doctor(quit)? }
-    if args[0] == "start" { start(engine.program()?, quit)? } else if args[0] == "stop" { stop(quit)? } else { remove(if args.len() == 2u64 { args[1].clone() } else { "" }, quit)? }
+    if args[0] == "start" { start(engine.program()?, quit)? } else if args[0] == "stop" { stop()? } else { remove(if args.len() == 2u64 { args[1].clone() } else { "" })? }
     0u8
 }
 

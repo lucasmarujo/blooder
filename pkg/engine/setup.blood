@@ -1,7 +1,7 @@
 namespace engine
 
 pub const DISTRO: str = "blooder"
-pub const VERSION: str = "29.10.2-3"
+pub const VERSION: str = "29.10.2-4"
 const ROOT_FILE: str = "alpine-minirootfs-3.25.1-x86_64.tar.gz"
 const ROOT_URL: str = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 const ROOT_SUM: str = "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53"
@@ -41,8 +41,6 @@ pub fn Step.text(s: Step) -> str {
 fn Places.cache(p: Places) -> str { std.path.join(p.home, "cache") }
 
 fn Places.disk(p: Places) -> str { std.path.join(p.home, "engine") }
-
-pub fn serve_line() -> str { "wsl.exe -d $DISTRO --exec $BOOT" }
 
 pub fn endpoint() -> str { "npipe:////./pipe/blooder_engine" }
 
@@ -155,10 +153,6 @@ pub fn Step.run(s: Step, p: Places) needs { std.sys.Fs, std.sys.Process } fails 
         }
     }
 }
-
-pub fn ask_stop() needs { std.sys.Process } fails { Trouble } { let _ = inside([BOOT, "stop"], QUICK_S)? }
-
-pub fn running() -> bool needs { std.sys.Process } { (try inside(["pgrep", "-x", "dockerd"], QUICK_S)) is .Ok(_) }
 
 pub fn last_words() -> str needs { std.sys.Process } fails { Trouble } { inside(["tail", "-n", LOG_LINES, "/var/log/blooder/dockerd.log"], QUICK_S)? }
 

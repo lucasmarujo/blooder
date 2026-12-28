@@ -10,6 +10,10 @@ const STDOUT: i32 = 1i32
 const NO_WAIT: i32 = 16448i32
 const SHUT_WRITE: i32 = 1i32
 const AGAIN: i32 = 11i32
+const TICK_S: u64 = 15u64
+const NANOS_PER_S: u64 = 1_000_000_000u64
+const POPULATED: str = "/sys/fs/cgroup/blooder/cgroup.events"
+const IDLE_CODE: u8 = 3u8
 const HANG_UP: u32 = 16u32
 const INTERRUPTED: i32 = 4i32
 const CHANNEL: std.sys.Token = std.sys.Token { raw: 0u64 }
@@ -165,7 +169,9 @@ priv fn Agent.flush(mut a: Agent) needs { SocketSys } fails { std.os.Errno } {
     a.out.clear()
 }
 
-fn run() needs { std.os.Libc, SocketSys, std.sys.Poll } fails { std.os.Errno, std.sys.IoError, bridge.BadFrame } {
+priv fn has_containers() -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text(POPULATED) ?? "populated 1").contains("populated 1") }
+
+fn run(idle_s: u64) -> bool needs { std.os.Libc, SocketSys, std.sys.Fs, std.sys.Poll } fails { std.os.Errno, std.sys.IoError, bridge.BadFrame } {
     let p = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut p) }
     std.sys.Poll.register(mut p, STDIN, CHANNEL, interest(true, false))?
@@ -174,16 +180,20 @@ fn run() needs { std.os.Libc, SocketSys, std.sys.Poll } fails { std.os.Errno, st
     let ready: Vec<std.sys.PollEvent> = []
     let frames: Vec<bridge.Frame> = []
     bridge.write(mut a.out, .Ready, 0u32, 0u64)
+    let quiet_s = 0u64
     while !a.stop {
         a.flush()?
-        let _ = std.sys.Poll.wait(mut p, mut ready, .None)?
+        let resting = idle_s > 0u64 && a.links.len() == 0u64
+        let _ = std.sys.Poll.wait(mut p, mut ready, if resting { Option.Some(TICK_S * NANOS_PER_S) } else { .None })?
+        if ready.len() > 0u64 || !resting || has_containers() { quiet_s = 0u64 } else { quiet_s += TICK_S }
+        if resting && quiet_s >= idle_s { return true }
         for e in ready {
             if e.token.raw != 0u64 {
                 if a.find((e.token.raw - 1u64).to_u32()) is .Some(i) { a.serve(i) }
                 continue
             }
             let got = SocketSys.read(STDIN, mut a.chunk.slice_mut(0u64, CHUNK), CHUNK)?
-            if got <= 0i64 { return }
+            if got <= 0i64 { return false }
             frames.clear()
             decoder.feed(a.chunk.view_of()[0..got.to_u64()], mut frames)?
             for f in frames {
@@ -193,14 +203,20 @@ fn run() needs { std.os.Libc, SocketSys, std.sys.Poll } fails { std.os.Errno, st
         }
         a.sweep(mut p)
     }
+    false
 }
 
 pub fn main() -> u8 {
     if std.os.target() is .Linux {
         provide { std.sys.Host, std.os.Libc, SocketSys } {
             if !wait_engine() { return 1u8 }
-            let done: Option<()> = try run()
-            if done is .Some(_) { 0u8 } else { 2u8 }
+            let args = std.os.args()
+            let idle_s = if args.len() > 0u64 { std.num.parse_u64(args[0]) ?? 0u64 } else { 0u64 }
+            let slept: Option<bool> = try run(idle_s)
+            match slept {
+                .Some(idle) => if idle { IDLE_CODE } else { 0u8 }
+                .None => 2u8
+            }
         }
     } else {
         1u8
