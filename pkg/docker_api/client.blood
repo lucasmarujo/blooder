@@ -8,7 +8,7 @@ const ACTION_MS: u64 = 120000u64
 const MAX_HEAD: u64 = 65536u64
 const MAX_REPLY: u64 = 67108864u64
 const NANOS_PER_MS: u64 = 1000000u64
-const EVENTS_PATH: str = "/events?filters=%7B%22type%22%3A%5B%22container%22%5D%2C%22event%22%3A%5B%22create%22%2C%22start%22%2C%22restart%22%2C%22die%22%2C%22pause%22%2C%22unpause%22%2C%22rename%22%2C%22destroy%22%5D%7D"
+const EVENTS_PATH: str = "/events?filters=%7B%22type%22%3A%5B%22container%22%2C%22image%22%2C%22volume%22%2C%22network%22%5D%2C%22event%22%3A%5B%22create%22%2C%22start%22%2C%22restart%22%2C%22die%22%2C%22pause%22%2C%22unpause%22%2C%22rename%22%2C%22destroy%22%2C%22pull%22%2C%22tag%22%2C%22untag%22%2C%22delete%22%2C%22load%22%2C%22import%22%2C%22remove%22%5D%7D"
 
 pub bundle Io = { transport.PipeSys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock }
 

@@ -1,0 +1,404 @@
+namespace app
+
+const TOOLBAR_H: f32 = 48.0
+const THING_INFO_W: f32 = 96.0
+const THING_USE_W: f32 = 120.0
+const LOG_INSET: f32 = 24.0
+const PULL_W: f32 = 220.0
+const DISK_W: f32 = 110.0
+
+fn white() -> ui.Color { ui.Color.from_rgb(0xffffffu32, 1.0) }
+
+fn input(mut v: ui.View<Msg>, key: str, hint: str, value: str, w: ui.Sizing, f: Field, p: Palette) {
+    v.stack(key, ui.Box { w, h: .Fixed { pt: CONTROL } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            pad: ui.Insets.xy(10.0, 7.0)
+            radius: 8.0
+            bg: .Some(p.raised)
+            border_w: 1.0
+            border: .Some(p.line)
+            color: .Some(if value == "" { p.muted } else { p.text })
+        })
+        v.field("field", hint, value, ui.FieldSpec { h: .Fixed { pt: CONTROL }, style: st }) { move text => Msg.Typed { field: f, text: move text } }
+    }
+}
+
+fn page_header(mut v: ui.View<Msg>, title: str, summary: str, s: State, p: Palette) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 12.0 } })
+    v.col("header", ui.Box { h: .Fixed { pt: HEADER_H }, gap: 14.0, style: st }) { mut v =>
+        v.row("title-row", ui.Box { h: .Fixed { pt: 44.0 }, gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "title", title, 24.0, ui.FACE_SEMIBOLD, p.text)
+            v.describe_heading()
+            label(mut v, "summary", summary, 13.0, ui.FACE_REGULAR, p.muted)
+        }
+        v.row("tools", ui.Box { gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            search_box(mut v, "Buscar por nome", s, p)
+            if s.screen is .Images && s.link is .Online { pull_box(mut v, s, p) }
+        }
+    }
+}
+
+fn pull_text(x: PullView) -> str {
+    if x.total == 0u64 { return "Baixando ${x.image}…" }
+    "Baixando ${x.image}: ${size_text(x.current)} de ${size_text(x.total)}"
+}
+
+fn pull_box(mut v: ui.View<Msg>, s: State, p: Palette) {
+    v.row("pull", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        if s.pull is .Some(x) {
+            let text = fit(mut v, pull_text(x), ui.Font.sized(13.0, ui.FACE_MEDIUM), PULL_W + 90.0)
+            label(mut v, "progress", text, 13.0, ui.FACE_MEDIUM, p.warn)
+        } else {
+            input(mut v, "image", "Baixar: nginx:1.29", s.form.pull, .Fixed { pt: PULL_W }, .Pull, p)
+            text_button(mut v, "go", "Baixar", p.brand, white(), .Hug, .StartPull)
+        }
+    }
+}
+
+fn uses_text(t: Thing) -> str {
+    if t.fixed { return "Do Docker" }
+    match t.uses {
+        0u64 => "Sem uso"
+        1u64 => "1 container"
+        n => "$n containers"
+    }
+}
+
+fn thing_row(mut v: ui.View<Msg>, ix: u64, at: u64, name_w: f32, s: State, p: Palette) {
+    let t = s.page.all[at]
+    let chosen = s.page.selected == .Some(t.name.clone())
+    let outer = v.style(ui.Style { pad: ui.Insets.xy(PAD, 1.0) })
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: THING_H }, style: outer }) { mut v =>
+        let st = v.style(ui.Style {
+            radius: 8.0
+            pad: ui.Insets.xy(10.0, 0.0)
+            bg: .Some(if chosen { p.wash(0.09) } else { ui.Color.clear() })
+            hover_bg: .Some(p.wash(if chosen { 0.09 } else { 0.045 }))
+        })
+        v.row("line", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
+            v.on_click(.PickThing(t.name.clone()))
+            v.describe_label(t.name)
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, uses_text(t))
+            v.col("name", ui.Box { w: .Fixed { pt: name_w }, gap: 2.0 }) { mut v =>
+                let name = fit(mut v, t.name, ui.Font.sized(13.5, ui.FACE_MEDIUM), name_w)
+                label(mut v, "title", name, 13.5, ui.FACE_MEDIUM, p.text)
+                if t.sub != "" { label(mut v, "sub", fit(mut v, t.sub, ui.Font.sized(12.0, ui.FACE_REGULAR), name_w), 12.0, ui.FACE_REGULAR, p.muted) }
+            }
+            cell(mut v, "info", t.info, THING_INFO_W, p.text)
+            cell(mut v, "uses", uses_text(t), THING_USE_W, if t.uses > 0u64 { p.ok } else { p.muted })
+        }
+    }
+}
+
+fn page_title(s: State) -> str {
+    match s.screen {
+        .Images => "Imagens"
+        .Volumes => "Volumes"
+        _ => "Redes"
+    }
+}
+
+fn things_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
+    page_header(mut v, page_title(s), if s.page.load is .Ready { "${s.page.all.len()} no total" } else { "" }, s, p)
+    if offline(mut v, s, p) { return }
+    banner(mut v, s, w, p)
+    if s.link is .Demo {
+        notice(mut v, "Só com o Docker de verdade", "Os dados de exemplo só têm containers.", p)
+        return
+    }
+    if !(s.page.load is .Ready) {
+        notice(mut v, "Carregando…", "Perguntando ao Docker.", p)
+        return
+    }
+    if s.page.rows.len() == 0u64 {
+        notice(mut v, "Nada por aqui", if s.query == "" { "Quando existir algum, ele aparece aqui sozinho." } else { "Nenhum nome combina com a busca." }, p)
+        return
+    }
+    let view_h = std.f32.max(0.0, v.height() - HEADER_H - s.banner_h())
+    let rows = s.page.rows.len()
+    let scroll = scroll_by(s.page.scroll, 0.0, rows, THING_H, view_h)
+    let at = thing_window(rows, scroll, THING_H, view_h)
+    let name_w = std.f32.max(w - SCROLLBAR_W - PAD * 2.0 - 20.0 - 24.0 - THING_INFO_W - THING_USE_W, 80.0)
+    v.row("body", ui.Box { h: .Fixed { pt: view_h } }) { mut v =>
+        v.list("things", ui.Box { w: .Fixed { pt: std.f32.max(w - SCROLLBAR_W, 0.0) }, h: .Fill }, at) { mut v =>
+            for ix in at.first..at.end { thing_row(mut v, ix, s.page.rows[ix], name_w, s, p) }
+        }
+        rail(mut v, scroll, rows.to_f32() * THING_H, view_h, p)
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel { dy, .. } { .Send(.ThingScroll { dy, view_h }) } else { .Pass }
+    }
+}
+
+fn remove_warning(s: State) -> str {
+    match s.screen {
+        .Volumes => "Os dados dele somem para sempre."
+        .Images => "Para usar de novo, terá que baixar."
+        _ => "Remover esta rede de vez?"
+    }
+}
+
+fn thing_detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
+    let t = s.page.all[at]
+    let st = v.style(ui.Style { bg: .Some(p.side), pad: ui.Insets.all(20.0) })
+    v.col("detail", ui.Box { w: .Fixed { pt: DETAIL_W }, h: .Fill, gap: 16.0, style: st }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            v.col("names", ui.Box { w: .Fill }) { mut v =>
+                label(mut v, "name", fit(mut v, t.name, ui.Font.sized(17.0, ui.FACE_SEMIBOLD), DETAIL_W - 80.0), 17.0, ui.FACE_SEMIBOLD, p.text)
+                v.describe_heading()
+            }
+            icon_button(mut v, "close", "Fechar detalhes", .X, p.muted, p, .Close)
+        }
+        v.col("facts", ui.Box {}) { mut v =>
+            match s.screen {
+                .Images => { fact(mut v, "id", "Código", t.sub, p); fact(mut v, "info", "Tamanho", t.info, p) }
+                .Volumes => { fact(mut v, "sub", "Projeto", if t.sub == "" { "Nenhum" } else { t.sub }, p); fact(mut v, "info", "Tipo", t.info, p) }
+                _ => { fact(mut v, "sub", "Endereços", if t.sub == "" { "Nenhum" } else { t.sub }, p); fact(mut v, "info", "Tipo", t.info, p) }
+            }
+            fact(mut v, "uses", "Em uso por", uses_text(t), p)
+        }
+        if s.screen is .Images { run_form(mut v, s, p) }
+        v.space()
+        if t.fixed {
+            label(mut v, "keep", "Esta rede é do próprio Docker.", 12.5, ui.FACE_REGULAR, p.muted)
+        } else if t.uses > 0u64 {
+            label(mut v, "keep", "Em uso. Remova os containers antes.", 12.5, ui.FACE_REGULAR, p.muted)
+        } else if s.page.asking {
+            label(mut v, "ask", remove_warning(s), 13.0, ui.FACE_MEDIUM, p.text)
+            v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                text_button(mut v, "cancel", "Cancelar", p.raised, p.text, .Fill, .CancelRemove)
+                text_button(mut v, "remove", "Remover", ui.Color.over_srgb(p.side, p.danger, 0.16), p.danger, .Fill, .RemoveThing(t.name.clone()))
+            }
+        } else {
+            text_button(mut v, "ask-remove", "Remover", ui.Color.clear(), p.danger, .Fill, .AskRemove)
+        }
+    }
+}
+
+fn run_form(mut v: ui.View<Msg>, s: State, p: Palette) {
+    v.col("run", ui.Box { gap: 8.0 }) { mut v =>
+        label(mut v, "title", "Criar um container", 13.0, ui.FACE_SEMIBOLD, p.text)
+        input(mut v, "name", "Nome (se quiser)", s.form.name, .Fill, .RunName, p)
+        v.row("ports", ui.Box { gap: 8.0 }) { mut v =>
+            input(mut v, "host", "Porta no PC", s.form.host, .Fill, .RunHost, p)
+            input(mut v, "port", "Porta dentro", s.form.port, .Fill, .RunPort, p)
+        }
+        text_button(mut v, "go", "Rodar", p.brand, white(), .Fill, .Run)
+    }
+}
+
+fn disk_row(mut v: ui.View<Msg>, key: str, name: str, d: docker_api.DiskUse, p: Palette) {
+    v.row(key, ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
+        cell(mut v, "name", name, DISK_W, p.text)
+        cell(mut v, "count", "${d.count}", DISK_W, p.muted)
+        cell(mut v, "total", size_text(d.total), DISK_W, p.text)
+        cell(mut v, "free", size_text(d.free), DISK_W, p.muted)
+    }
+}
+
+fn prune_text(what: docker_api.Prune) -> (str, str) {
+    match what {
+        .Containers => ("Containers parados", "Apaga todos os containers parados. Os volumes ficam.")
+        .Images => ("Imagens sem nome", "Apaga só imagens sem nome e sem uso.")
+        .Cache => ("Cache de montagem", "A próxima montagem de imagem fica mais lenta.")
+    }
+}
+
+fn prune_row(mut v: ui.View<Msg>, key: str, what: docker_api.Prune, s: State, p: Palette) {
+    let (name, text) = prune_text(what)
+    v.row(key, ui.Box { h: .Fixed { pt: 52.0 }, gap: 8.0, align: .Center }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            label(mut v, "name", name, 13.5, ui.FACE_MEDIUM, p.text)
+            label(mut v, "text", text, 12.0, ui.FACE_REGULAR, p.muted)
+        }
+        if s.disk_busy { return }
+        if s.ask_prune == .Some(what) {
+            text_button(mut v, "cancel", "Cancelar", p.raised, p.text, .Hug, .CancelRemove)
+            text_button(mut v, "go", "Apagar de vez", ui.Color.over_srgb(p.bg, p.danger, 0.16), p.danger, .Hug, .Prune(what))
+        } else {
+            text_button(mut v, "ask", "Limpar", p.raised, p.text, .Hug, .AskPrune(what))
+        }
+    }
+}
+
+fn plain_header(mut v: ui.View<Msg>, title: str, p: Palette) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 12.0 } })
+    v.row("header", ui.Box { h: .Fixed { pt: 76.0 }, align: .Center, style: st }) { mut v =>
+        label(mut v, "title", title, 24.0, ui.FACE_SEMIBOLD, p.text)
+        v.describe_heading()
+    }
+}
+
+fn disk_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
+    plain_header(mut v, "Limpeza", p)
+    if offline(mut v, s, p) { return }
+    banner(mut v, s, w, p)
+    if s.link is .Demo {
+        notice(mut v, "Só com o Docker de verdade", "Os dados de exemplo só têm containers.", p)
+        return
+    }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(PAD, 0.0) })
+    v.col("disk", ui.Box { h: .Fill, gap: 12.0, style: st }) { mut v =>
+        v.row("measure", ui.Box { h: .Fixed { pt: CONTROL }, gap: 12.0, align: .Center }) { mut v =>
+            if s.disk_busy {
+                label(mut v, "wait", "O Docker está trabalhando. Pode levar mais de um minuto…", 13.0, ui.FACE_REGULAR, p.warn)
+            } else {
+                text_button(mut v, "go", if s.disk is .Some(_) { "Medir de novo" } else { "Medir o disco" }, p.brand, white(), .Hug, .Measure)
+            }
+        }
+        if s.disk is .Some(d) {
+            v.col("table", ui.Box {}) { mut v =>
+                v.row("titles", ui.Box { h: .Fixed { pt: COLUMNS_H }, gap: 12.0, align: .Center }) { mut v =>
+                    cell(mut v, "name", "O quê", DISK_W, p.muted)
+                    cell(mut v, "count", "Quantos", DISK_W, p.muted)
+                    cell(mut v, "total", "Tamanho", DISK_W, p.muted)
+                    cell(mut v, "free", "Sem uso", DISK_W, p.muted)
+                }
+                disk_row(mut v, "images", "Imagens", d.images, p)
+                disk_row(mut v, "containers", "Containers", d.containers, p)
+                disk_row(mut v, "volumes", "Volumes", d.volumes, p)
+                disk_row(mut v, "cache", "Cache", d.cache, p)
+            }
+        }
+        prune_row(mut v, "prune-containers", .Containers, s, p)
+        prune_row(mut v, "prune-images", .Images, s, p)
+        prune_row(mut v, "prune-cache", .Cache, s, p)
+        label(mut v, "volumes-note", "Volumes guardam dados. Por isso só saem um por um, na tela Volumes.", 12.5, ui.FACE_REGULAR, p.muted)
+    }
+}
+
+fn settings_page(mut v: ui.View<Msg>, s: State, p: Palette) {
+    plain_header(mut v, "Ajustes", p)
+    let st = v.style(ui.Style { pad: ui.Insets.xy(PAD, 0.0) })
+    v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: st }) { mut v =>
+        v.row("theme", ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
+            cell(mut v, "name", "Aparência", 160.0, p.text)
+            text_button(mut v, "toggle", if s.dark { "Usar tema claro" } else { "Usar tema escuro" }, p.raised, p.text, .Hug, .ToggleTheme)
+        }
+        v.row("engine", ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
+            cell(mut v, "name", "Motor", 160.0, p.text)
+            link_mark(mut v, s.link, p)
+        }
+    }
+}
+
+fn tab_button(mut v: ui.View<Msg>, key: str, name: str, tab: Tab, s: State, p: Palette) {
+    let chosen = s.tab == tab
+    text_button(mut v, key, name, if chosen { p.wash(0.12) } else { p.raised }, if chosen { p.text } else { p.muted }, .Hug, .Show(tab))
+    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn container_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
+    let c = s.containers[at]
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 12.0 } })
+    v.col("page-header", ui.Box { h: .Fixed { pt: HEADER_H }, gap: 14.0, style: st }) { mut v =>
+        v.row("title-row", ui.Box { h: .Fixed { pt: 44.0 }, gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "title", fit(mut v, c.name, ui.Font.sized(24.0, ui.FACE_SEMIBOLD), w - PAD * 2.0), 24.0, ui.FACE_SEMIBOLD, p.text)
+            v.describe_heading()
+        }
+        v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            text_button(mut v, "back", "Voltar", p.raised, p.text, .Hug, .Show(.Summary))
+            tab_button(mut v, "logs", "Logs", .Logs, s, p)
+            tab_button(mut v, "details", "Detalhes", .Details, s, p)
+        }
+    }
+    banner(mut v, s, w, p)
+    if s.tab is .Logs { logs_view(mut v, s, w, p) } else { details_view(mut v, s, w, p) }
+}
+
+fn log_row(mut v: ui.View<Msg>, ix: u64, line: docker_api.LogLine, w: f32, p: Palette) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(LOG_INSET, 0.0) })
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: LOG_H }, align: .Center, style: pad }) { mut v =>
+        let shown = fit(mut v, line.text, ui.Font.sized(12.0, ui.FACE_MONO), w)
+        label(mut v, "text", shown, 12.0, ui.FACE_MONO, if line.error { p.danger } else { p.text })
+    }
+}
+
+fn logs_view(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
+    let bar = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 12.0 } })
+    v.row("log-tools", ui.Box { h: .Fixed { pt: TOOLBAR_H }, gap: 8.0, align: .Center, style: bar }) { mut v =>
+        input(mut v, "find", "Buscar nos logs", s.logs.query, .Fill, .Logs, p)
+        if !s.logs.follow { text_button(mut v, "end", "Ir para o fim", p.raised, p.text, .Hug, .LogEnd) }
+        text_button(mut v, "copy", "Copiar", p.raised, p.text, .Hug, .CopyLogs)
+    }
+    if s.logs.shown.len() == 0u64 {
+        notice(mut v, if s.logs.query == "" { "Nenhum log ainda" } else { "Nada encontrado" }, if s.logs.query == "" { "Quando o container escrever algo, aparece aqui." } else { "Nenhuma linha combina com a busca." }, p)
+        return
+    }
+    let view_h = std.f32.max(0.0, v.height() - HEADER_H - TOOLBAR_H - s.banner_h())
+    let rows = s.logs.shown.len()
+    let scroll = s.logs.offset(view_h)
+    let at = thing_window(rows, scroll, LOG_H, view_h)
+    let list_w = std.f32.max(w - SCROLLBAR_W, 0.0)
+    v.row("body", ui.Box { h: .Fixed { pt: view_h } }) { mut v =>
+        v.list("lines", ui.Box { w: .Fixed { pt: list_w }, h: .Fill }, at) { mut v =>
+            for ix in at.first..at.end { log_row(mut v, ix, s.logs.lines[s.logs.shown[ix]], std.f32.max(list_w - LOG_INSET * 2.0, 40.0), p) }
+        }
+        rail(mut v, scroll, rows.to_f32() * LOG_H, view_h, p)
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel { dy, .. } { .Send(.LogScroll { dy, view_h }) } else { .Pass }
+    }
+}
+
+fn section(mut v: ui.View<Msg>, key: str, name: str, p: Palette) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 4.0 } })
+    v.row(key, ui.Box { style: st }) { mut v => label(mut v, "name", name, 13.5, ui.FACE_SEMIBOLD, p.text) }
+}
+
+fn pair_row(mut v: ui.View<Msg>, key: str, name: str, value: str, w: f32, p: Palette) {
+    let name_w = std.f32.min(240.0, w * 0.4)
+    v.row(key, ui.Box { h: .Fixed { pt: 30.0 }, gap: 12.0, align: .Center }) { mut v =>
+        cell(mut v, "name", fit(mut v, name, ui.Font.sized(12.5, ui.FACE_REGULAR), name_w), name_w, p.muted)
+        label(mut v, "value", fit(mut v, value, ui.Font.sized(12.5, ui.FACE_REGULAR), std.f32.max(w - name_w - 12.0, 40.0)), 12.5, ui.FACE_REGULAR, p.text)
+    }
+}
+
+fn env_row(mut v: ui.View<Msg>, key: str, name: str, value: str, w: f32, s: State, p: Palette) {
+    let open = s.revealed.contains(name)
+    let name_w = std.f32.min(240.0, w * 0.4)
+    v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, gap: 12.0, align: .Center }) { mut v =>
+        cell(mut v, "name", fit(mut v, name, ui.Font.sized(12.5, ui.FACE_REGULAR), name_w), name_w, p.muted)
+        v.col("value", ui.Box { w: .Fill }) { mut v =>
+            label(mut v, "text", if open { fit(mut v, value, ui.Font.sized(12.5, ui.FACE_REGULAR), std.f32.max(w - name_w - 120.0, 40.0)) } else { "••••••••" }, 12.5, ui.FACE_REGULAR, p.text)
+        }
+        text_button(mut v, "show", if open { "Esconder" } else { "Mostrar" }, p.raised, p.text, .Hug, .Reveal(name.clone()))
+        v.describe_label(if open { "Esconder $name" } else { "Mostrar $name" })
+    }
+}
+
+fn when_text(iso: str) -> str {
+    let out = ""
+    for c in iso.chars() {
+        if c == '.' || c == 'Z' { break }
+        out.push_char(if c == 'T' { ' ' } else { c })
+    }
+    if out == "" || out.starts_with("0001") { "Nunca" } else { "$out (UTC)" }
+}
+
+fn details_view(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
+    let d = match s.detail {
+        .Some(d) => d.clone()
+        .None => {
+            notice(mut v, if s.link is .Demo { "Só com o Docker de verdade" } else { "Carregando…" }, "", p)
+            return
+        }
+    }
+    let inner = std.f32.max(w - PAD * 2.0 - SCROLLBAR_W, 80.0)
+    let st = v.style(ui.Style { pad: ui.Insets.xy(PAD, 0.0) })
+    v.scroll("details", ui.Box { h: .Fill, style: st }) { mut v =>
+        section(mut v, "about", "Geral", p)
+        pair_row(mut v, "command", "Comando", d.command, inner, p)
+        pair_row(mut v, "started", "Iniciado em", when_text(d.started), inner, p)
+        pair_row(mut v, "restart", "Reinício automático", if d.restart == "" || d.restart == "no" { "Não" } else { d.restart }, inner, p)
+        pair_row(mut v, "exit", "Último código de saída", "${d.exit_code}", inner, p)
+        if d.health != "" { pair_row(mut v, "health", "Saúde", d.health, inner, p) }
+        section(mut v, "networks", "Redes", p)
+        for i in 0..d.addresses.len() { pair_row(mut v, "address-$i", d.addresses[i].network, if d.addresses[i].ip == "" { "Sem endereço agora" } else { d.addresses[i].ip }, inner, p) }
+        section(mut v, "mounts", "Volumes e pastas", p)
+        for i in 0..d.mounts.len() { pair_row(mut v, "mount-$i", d.mounts[i].to, if d.mounts[i].writable { d.mounts[i].from } else { "${d.mounts[i].from} (só leitura)" }, inner, p) }
+        section(mut v, "env", "Variáveis de ambiente", p)
+        for i in 0..d.env.len() { env_row(mut v, "env-$i", d.env[i].0, d.env[i].1, inner, s, p) }
+    }
+}

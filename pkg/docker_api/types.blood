@@ -95,7 +95,7 @@ fn ports_of(ports: Vec<PortWire>) -> str {
     std.text.join(seen, ", ")
 }
 
-fn short_id(id: str) -> str {
+pub fn short_id(id: str) -> str {
     let out = ""
     let left = SHORT_ID
     for c in id.chars() {

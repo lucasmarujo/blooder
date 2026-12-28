@@ -6,6 +6,7 @@ const MIN_W: f32 = 720.0
 const MIN_H: f32 = 420.0
 const IDLE_MS: u64 = 60000u64
 const SHARED_THREAD_MS: i64 = 15i64
+const TOO_MANY: str = "Muitos pedidos ao mesmo tempo. Tente de novo em instantes."
 const DEMO: str = "demo"
 
 @target(os: "windows")
@@ -31,10 +32,25 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Blooder", ui.app.WindowSpec { kind, theme: if s.dark { .Dark } else { .Light } })
 }
 
+priv fn refused(order: Order) -> Msg {
+    match order {
+        .Act { id, .. } => .Acted { id: id.clone(), error: TOO_MANY }
+        .Pull(_) => .Pulled(TOO_MANY)
+        _ => .Failed(TOO_MANY)
+    }
+}
+
 priv fn exchange(h: Hub, mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
     while h.inbox.try_recv() is .Ok(msg) { let _ = r.send(mut s, ui.app.MAIN, msg.clone(), on) }
     for order in std.mem.replace(mut s.outbox, []) {
-        if h.orders.try_send(order.clone()) is .Err(_) { let _ = r.send(mut s, ui.app.MAIN, .Acted { id: order.id.clone(), error: "Muitos pedidos ao mesmo tempo. Tente de novo em instantes." }, on) }
+        let sent = if order.is_slow() { h.slow.try_send(order.clone()) } else { h.orders.try_send(order.clone()) }
+        if sent is .Err(_) { let _ = r.send(mut s, ui.app.MAIN, refused(order), on) }
+    }
+    let target = s.log_target()
+    h.logs.with(|mut t| { if t != target { t = target.clone() } })
+    if s.clipboard != "" {
+        let text = std.mem.replace(mut s.clipboard, "")
+        let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.clipboard_write(text) } }
     }
     let ids = s.watched()
     h.watched.with(|mut w| { if w != ids { w = ids.clone() } })
@@ -74,14 +90,18 @@ pub fn main() -> u8 {
         scope {
             let link = fork { run_link(hub, look) }
             let stats = fork { run_stats(hub, look) }
-            let orders = fork { run_orders(hub, look) }
-            let more_orders = fork { run_orders(hub, look) }
+            let orders = fork { run_orders(hub, look, false) }
+            let more_orders = fork { run_orders(hub, look, false) }
+            let slow_orders = fork { run_orders(hub, look, true) }
+            let logs = fork { run_logs(hub, look) }
             run_window(hub, mut state)
             hub.stop()
             std.tasks.Task.join_ok(move link)
             std.tasks.Task.join_ok(move stats)
             std.tasks.Task.join_ok(move orders)
             std.tasks.Task.join_ok(move more_orders)
+            std.tasks.Task.join_ok(move slow_orders)
+            std.tasks.Task.join_ok(move logs)
         }
         0u8
     }

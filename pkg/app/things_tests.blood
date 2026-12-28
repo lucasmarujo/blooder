@@ -1,0 +1,141 @@
+namespace app
+
+priv fn thing(name: str, fixed: bool) -> Thing { Thing { id: "id-$name", name: name.clone(), sub: "", info: "", uses: 0u64, fixed } }
+
+priv fn line(text: str) -> docker_api.LogLine { docker_api.LogLine { error: false, text: text.clone() } }
+
+priv fn on_page(screen: Screen, kind: docker_api.Kind, move list: Vec<Thing>) -> State {
+    let s = live()
+    send(mut s, .Go(screen))
+    send(mut s, .Things { kind, list: move list })
+    s.outbox.clear()
+    s
+}
+
+test "opening a page asks docker once and ignores an answer for another page" {
+    let s = live()
+    s.outbox.clear()
+    send(mut s, .Go(.Volumes))
+    assert s.outbox.len() == 1u64 && s.outbox[0] is .Things(.Volume)
+    send(mut s, .Things { kind: .Image, list: [thing("x", false)] })
+    assert s.page.all.len() == 0u64 && s.page.load is .Busy
+}
+
+test "things in use or owned by docker are never removed" {
+    let s = on_page(.Volumes, .Volume, [thing("dados", false), thing("livre", false)])
+    let c = found("z", "", .Stopped)
+    c.volumes = ["dados"]
+    send(mut s, .Loaded([move c]))
+    s.outbox.clear()
+    send(mut s, .RemoveThing("dados"))
+    assert s.outbox.len() == 0u64
+    send(mut s, .RemoveThing("livre"))
+    assert s.outbox.len() == 1u64 && s.outbox[0] is .RemoveThing { kind: .Volume, .. }
+    let n = on_page(.Networks, .Network, [thing("bridge", true)])
+    send(mut n, .RemoveThing("bridge"))
+    assert n.outbox.len() == 0u64
+}
+
+test "search on a page filters by name and escape closes the panel" {
+    let s = on_page(.Images, .Image, [thing("nginx:1", false), thing("redis:8", false)])
+    send(mut s, .Typed { field: .Search, text: "RED" })
+    assert s.page.rows.len() == 1u64
+    send(mut s, .Step(1i64))
+    assert s.page.selected == .Some("redis:8")
+    send(mut s, .AskRemove)
+    send(mut s, .Close)
+    assert !s.page.asking && s.page.selected is .Some(_)
+    send(mut s, .Close)
+    assert s.page.selected is .None
+}
+
+test "running an image needs both ports or none" {
+    let s = on_page(.Images, .Image, [thing("nginx:1", false)])
+    send(mut s, .PickThing("nginx:1"))
+    send(mut s, .Typed { field: .RunHost, text: "8080" })
+    send(mut s, .Run)
+    assert s.outbox.len() == 0u64 && s.alert != ""
+    send(mut s, .Typed { field: .RunPort, text: "80" })
+    send(mut s, .Run)
+    assert s.alert == "" && s.outbox.len() == 1u64 && s.outbox[0] is .Run { host: 8080u16, port: 80u16, .. }
+    assert port_of("70000") is .None && port_of("0") is .None && port_of("a") is .None
+}
+
+test "only one image is pulled at a time" {
+    let s = on_page(.Images, .Image, [])
+    send(mut s, .StartPull)
+    assert s.outbox.len() == 0u64
+    send(mut s, .Typed { field: .Pull, text: " redis " })
+    send(mut s, .StartPull)
+    send(mut s, .StartPull)
+    assert s.outbox.len() == 1u64
+    send(mut s, .Pulled("sem rede"))
+    assert s.pull is .None && s.alert == "sem rede" && s.form.pull != ""
+}
+
+test "log memory stays bounded and the search survives the cut" {
+    let l = LogView { query: "9" }
+    for _ in 0..8 { l.add([line("$i") for i in 0u64..1000u64]) }
+    assert l.lines.len() <= LOG_KEEP + LOG_DROP
+    for i in l.shown { assert l.lines[i].text.contains("9") }
+}
+
+test "old logs of another container are dropped" {
+    let s = live()
+    send(mut s, .Pick("a"))
+    send(mut s, .Show(.Logs))
+    let round = s.logs.round
+    assert s.log_target() == ("a", round)
+    send(mut s, .Logged { id: "b", round, lines: [line("x")] })
+    send(mut s, .Logged { id: "a", round: round + 1u64, lines: [line("x")] })
+    assert s.logs.lines.len() == 0u64
+    send(mut s, .Logged { id: "a", round, lines: [line("x")] })
+    assert s.logs.lines.len() == 1u64
+}
+
+test "scrolling up stops following and reaching the end follows again" {
+    let l = LogView {}
+    l.add([line("$i") for i in 0u64..100u64])
+    assert l.follow
+    l.wheel(-50.0, 190.0)
+    assert !l.follow
+    l.wheel(9000.0, 190.0)
+    assert l.follow
+}
+
+test "environment values start hidden for every container" {
+    let s = live()
+    send(mut s, .Pick("a"))
+    assert s.revealed.len() == 0u64
+    send(mut s, .Reveal("SENHA"))
+    assert s.revealed.contains("SENHA")
+    send(mut s, .Reveal("SENHA"))
+    assert !s.revealed.contains("SENHA")
+    send(mut s, .Reveal("SENHA"))
+    send(mut s, .Pick("b"))
+    assert s.revealed.len() == 0u64
+}
+
+test "cleaning needs a confirmation for that same item" {
+    let s = live()
+    send(mut s, .Go(.Disk))
+    s.outbox.clear()
+    send(mut s, .Prune(.Cache))
+    send(mut s, .AskPrune(.Images))
+    send(mut s, .Prune(.Cache))
+    assert s.outbox.len() == 0u64
+    send(mut s, .Prune(.Images))
+    assert s.outbox.len() == 1u64 && s.disk_busy
+    send(mut s, .Measure)
+    assert s.outbox.len() == 1u64
+}
+
+test "sizes are short" {
+    assert size_text(0u64) == "< 1 MB"
+    assert size_text(1024u64 * 1024u64 * 1536u64) == "1,5 GB"
+}
+
+test "dates are readable and an unset date reads as never" {
+    assert when_text("2026-12-28T22:14:22.164054048Z") == "2026-12-28 22:14:22 (UTC)"
+    assert when_text("0001-01-01T00:00:00Z") == "Nunca" && when_text("") == "Nunca"
+}

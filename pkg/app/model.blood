@@ -8,7 +8,7 @@ const BYTES_PER_MB: f64 = 1048576.0
 const NO_PROJECT: str = "Sem projeto"
 const DEFAULT_VIEW_H: f32 = 600.0
 
-@derive(Copy, Eq, Show) pub enum Screen { Containers, Images, Volumes, Networks, Settings }
+@derive(Copy, Eq, Show) pub enum Screen { Containers, Images, Volumes, Networks, Disk, Settings }
 
 @derive(Copy, Eq, Show) pub enum Filter { All, Running, Stopped }
 
@@ -47,9 +47,31 @@ pub enum Msg {
     Lost(str)
     Acted { id: str, error: str }
     CloseAlert
+    Show(Tab)
+    Detailed(docker_api.Detail)
+    Reveal(str)
+    Logged { id: str, round: u64, lines: Vec<docker_api.LogLine> }
+    LogScroll { dy: f32, view_h: f32 }
+    LogEnd
+    CopyLogs
+    Things { kind: docker_api.Kind, list: Vec<Thing> }
+    PickThing(str)
+    ThingScroll { dy: f32, view_h: f32 }
+    RemoveThing(str)
+    Failed(str)
+    StartPull
+    Pulling(PullView)
+    Pulled(str)
+    Run
+    Ran(str)
+    Measure
+    Disked(Option<docker_api.Disk>)
+    AskPrune(docker_api.Prune)
+    Prune(docker_api.Prune)
+    Freed(u64)
     ToggleProject(u64)
     SetFilter(Filter)
-    Search(str)
+    Typed { field: Field, text: str }
     FocusSearch
     Scroll { dy: f32, view_h: f32 }
     ToggleTheme
@@ -71,6 +93,19 @@ pub struct State {
     pending: Vec<Pending> = []
     outbox: Vec<Order> = []
     alert: str = ""
+    note: str = ""
+    tab: Tab = .Summary
+    detail: Option<docker_api.Detail> = .None
+    revealed: Vec<str> = []
+    logs: LogView = LogView {}
+    page: Page = Page {}
+    uses: Map<str, u64> = Map.new<str, u64>()
+    form: Form = Form {}
+    pull: Option<PullView> = .None
+    disk: Option<docker_api.Disk> = .None
+    disk_busy: bool = false
+    ask_prune: Option<docker_api.Prune> = .None
+    clipboard: str = ""
     confirm_remove: bool = false
     screen: Screen = .Containers
     filter: Filter = .All
@@ -224,7 +259,13 @@ fn State.open_at(s: State) -> Option<u64> {
 }
 
 priv fn State.select(mut s: State, id: str) {
-    if s.selected != .Some(id.clone()) { s.history.clear() }
+    if s.selected != .Some(id.clone()) {
+        s.history.clear()
+        s.revealed.clear()
+        s.detail = .None
+        s.logs.restart()
+        if s.link is .Online { s.outbox.push(.Detail(id.clone())) }
+    }
     s.selected = .Some(id.clone())
     s.confirm_remove = false
 }
@@ -242,6 +283,14 @@ fn State.watched(s: State) -> Vec<str> {
     out
 }
 
+fn State.back(mut s: State) {
+    if s.screen.kind() is .Some(_) {
+        if s.page.asking { s.page.asking = false } else { s.page.selected = .None }
+        return
+    }
+    if s.confirm_remove { s.confirm_remove = false } else if !(s.tab is .Summary) { s.tab = .Summary } else { s.selected = .None }
+}
+
 priv fn by_project(a: docker_api.Container, b: docker_api.Container) -> std.Ordering {
     if (a.project == "") != (b.project == "") { return if a.project == "" { .Greater } else { .Less } }
     let first = std.Ord.cmp(a.project, b.project)
@@ -250,6 +299,8 @@ priv fn by_project(a: docker_api.Container, b: docker_api.Container) -> std.Orde
 
 priv fn State.load(mut s: State, move list: Vec<docker_api.Container>) {
     std.slice.sort_by(mut list, by_project)
+    s.count_uses(list)
+    let was_running = s.open_at() is .Some(i) && s.containers[i].status is .Running
     let old: Map<str, u64> = Map.new<str, u64>()
     for i in 0..s.containers.len() { let _ = old.put(s.containers[i].id.clone(), i) }
     let closed: Vec<str> = [p.name.clone() for p in s.projects if !p.open]
@@ -271,8 +322,14 @@ priv fn State.load(mut s: State, move list: Vec<docker_api.Container>) {
     s.projects = move projects
     s.containers = move containers
     s.link = .Online
-    if s.open_at() is .None { s.selected = .None; s.confirm_remove = false; s.history.clear() }
+    if s.open_at() is .None { s.selected = .None; s.confirm_remove = false; s.history.clear(); s.tab = .Summary }
+    if s.open_at() is .Some(i) && s.selected is .Some(id) {
+        let runs = s.containers[i].status is .Running
+        if runs && !was_running { s.logs.restart() }
+        if runs != was_running { s.outbox.push(.Detail(id.clone())) }
+    }
     s.rebuild()
+    if s.screen.kind() is .Some(kind) { s.page.load = if s.page.load is .Ready { .Ready } else { .Busy }; s.outbox.push(.Things(kind)) }
 }
 
 priv fn State.is_pending(s: State, id: str) -> bool {
@@ -308,7 +365,7 @@ priv fn State.act(mut s: State, id: str, action: docker_api.Action) {
     s.alert = ""
     s.containers[at].busy = true
     s.pending.push(Pending { id: id.clone() })
-    s.outbox.push(Order { id: id.clone(), action })
+    s.outbox.push(.Act { id: id.clone(), action })
 }
 
 priv fn State.finish(mut s: State, id: str, error: str) {
@@ -328,20 +385,31 @@ priv fn State.lose(mut s: State, move reason: str) {
     s.history.clear()
     s.confirm_remove = false
     s.alert = ""
+    s.pull = .None
+    s.disk_busy = false
+    s.page = Page {}
     for i in 0..s.containers.len() { s.containers[i].busy = false }
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Go(screen) => s.screen = screen
+        .Go(screen) => {
+            s.screen = screen
+            s.query = ""
+            s.alert = ""
+            s.note = ""
+            s.ask_prune = .None
+            s.rebuild()
+            s.open_page()
+        }
         .Pick(id) => s.select(id)
-        .Step(by) => s.step(by)
+        .Step(by) => if s.screen.kind() is .Some(_) { s.step_thing(by) } else if s.screen is .Containers { s.step(by) }
         .Close => {
-            if s.confirm_remove { s.confirm_remove = false } else { s.selected = .None }
+            s.back()
         }
         .Act { id, action } => s.act(id, action)
-        .AskRemove => s.confirm_remove = true
-        .CancelRemove => s.confirm_remove = false
+        .AskRemove => if s.screen is .Containers { s.confirm_remove = true } else { s.page.asking = true }
+        .CancelRemove => { s.confirm_remove = false; s.page.asking = false; s.ask_prune = .None }
         .ToggleProject(p) => {
             s.projects[p].open = !s.projects[p].open
             s.rebuild()
@@ -351,11 +419,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.scroll = 0.0
             s.rebuild()
         }
-        .Search(text) => {
-            s.query = move text
-            s.scroll = 0.0
-            s.rebuild()
-        }
+        .Typed { field, text } => s.typed(field, move text)
         .FocusSearch => cmds.focus(search_id())
         .Scroll { dy, view_h } => {
             s.view_h = view_h
@@ -366,6 +430,31 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Measured(readings) => s.measure(readings)
         .Lost(reason) => s.lose(move reason)
         .Acted { id, error } => s.finish(id, error)
-        .CloseAlert => s.alert = ""
+        .CloseAlert => { s.alert = ""; s.note = "" }
+        .Show(tab) => s.tab = tab
+        .Detailed(d) => if s.selected == .Some(d.id.clone()) { s.detail = .Some(move d) }
+        .Reveal(name) => if s.revealed.contains(name) { s.revealed = [n.clone() for n in s.revealed if n != name] } else { s.revealed.push(move name) }
+        .Logged { id, round, lines } => if s.selected == .Some(id) && round == s.logs.round { s.logs.add(move lines) }
+        .LogScroll { dy, view_h } => s.logs.wheel(dy, view_h)
+        .LogEnd => s.logs.follow = true
+        .CopyLogs => { s.clipboard = s.log_text(); s.note = "Logs copiados." }
+        .Things { kind, list } => s.show_things(kind, move list)
+        .PickThing(name) => s.pick_thing(name)
+        .ThingScroll { dy, view_h } => s.page.scroll = scroll_by(s.page.scroll, dy, s.page.rows.len(), THING_H, view_h)
+        .RemoveThing(name) => s.remove_thing(name)
+        .Failed(text) => { s.alert = move text; s.disk_busy = false; if s.page.load is .Busy { s.page.load = .Ready } }
+        .StartPull => s.start_pull()
+        .Pulling(p) => if s.pull is .Some(_) { s.pull = .Some(move p) }
+        .Pulled(error) => {
+            s.pull = .None
+            if error == "" { s.form.pull = ""; s.note = "Imagem baixada." } else { s.alert = move error }
+        }
+        .Run => s.run_selected()
+        .Ran(id) => { s.screen = .Containers; s.query = ""; s.filter = .All; s.rebuild(); s.select(id) }
+        .Measure => if s.link is .Online && !s.disk_busy { s.disk_busy = true; s.ask_prune = .None; s.alert = ""; s.outbox.push(.Disk) }
+        .Disked(d) => { s.disk = d; s.disk_busy = false }
+        .AskPrune(what) => s.ask_prune = .Some(what)
+        .Prune(what) => if s.ask_prune == .Some(what) && !s.disk_busy { s.ask_prune = .None; s.disk_busy = true; s.outbox.push(.Prune(what)) }
+        .Freed(bytes) => { s.note = "Liberado: ${size_text(bytes)}."; s.disk_busy = true; s.outbox.push(.Disk) }
     }
 }

@@ -128,6 +128,7 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: Palette) {
         nav(mut v, "images", "Imagens", .Layers, "", .Images, s, p)
         nav(mut v, "volumes", "Volumes", .HardDrive, "", .Volumes, s, p)
         nav(mut v, "networks", "Redes", .Network, "", .Networks, s, p)
+        nav(mut v, "disk", "Limpeza", .Trash, "", .Disk, s, p)
         v.space()
         nav(mut v, "settings", "Ajustes", .Settings, "", .Settings, s, p)
         let foot = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 0.0 } })
@@ -153,6 +154,23 @@ fn filter_tab(mut v: ui.View<Msg>, key: str, name: str, f: Filter, s: State, p: 
     v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
+fn search_box(mut v: ui.View<Msg>, hint: str, s: State, p: Palette) {
+    v.stack("search-box", ui.Box { h: .Fixed { pt: CONTROL }, max_w: 320.0 }) { mut v =>
+        let field = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 7.0 }
+            radius: 8.0
+            bg: .Some(p.raised)
+            border_w: 1.0
+            border: .Some(p.line)
+            color: .Some(if s.query == "" { p.muted } else { p.text })
+        })
+        v.field("search", hint, s.query, ui.FieldSpec { h: .Fixed { pt: CONTROL }, style: field }) { move text => Msg.Typed { field: .Search, text: move text } }
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+        v.col("lens", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, style: inset }) { mut v => icon(mut v, "glyph", .Search, 16.0, p.muted) }
+    }
+}
+
 fn header(mut v: ui.View<Msg>, s: State, p: Palette) {
     let st = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 12.0 } })
     v.col("header", ui.Box { h: .Fixed { pt: HEADER_H }, gap: 14.0, style: st }) { mut v =>
@@ -163,20 +181,7 @@ fn header(mut v: ui.View<Msg>, s: State, p: Palette) {
             if s.is_listing() { label(mut v, "summary", "${running} rodando, ${s.containers.len() - running} parados", 13.0, ui.FACE_REGULAR, p.muted) }
         }
         v.row("tools", ui.Box { gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.stack("search-box", ui.Box { h: .Fixed { pt: CONTROL }, max_w: 320.0 }) { mut v =>
-                let field = v.style(ui.Style {
-                    font: ui.Font.sized(13.0, ui.FACE_REGULAR)
-                    pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 7.0 }
-                    radius: 8.0
-                    bg: .Some(p.raised)
-                    border_w: 1.0
-                    border: .Some(p.line)
-                    color: .Some(if s.query == "" { p.muted } else { p.text })
-                })
-                v.field("search", "Buscar por nome, imagem ou projeto", s.query, ui.FieldSpec { h: .Fixed { pt: CONTROL }, style: field }) { move text => Msg.Search(move text) }
-                let inset = v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 8.0, right: 0.0, bottom: 0.0 } })
-                v.col("lens", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, style: inset }) { mut v => icon(mut v, "glyph", .Search, 16.0, p.muted) }
-            }
+            search_box(mut v, "Buscar por nome, imagem ou projeto", s, p)
             let rail = v.style(ui.Style { radius: 8.0, pad: ui.Insets.all(3.0), bg: .Some(p.raised) })
             v.row("filters", ui.Box { w: .Hug, gap: 2.0, style: rail }) { mut v =>
                 filter_tab(mut v, "all", "Todos", .All, s, p)
@@ -293,10 +298,10 @@ fn item_row(mut v: ui.View<Msg>, ix: u64, at: u64, cols: Columns, s: State, p: P
     }
 }
 
-fn scrollbar(mut v: ui.View<Msg>, s: State, view_h: f32, p: Palette) {
-    if s.content_h <= view_h { return }
-    let thumb = std.f32.max(28.0, view_h * view_h / s.content_h)
-    let y = s.clamped(s.scroll, view_h) / (s.content_h - view_h) * (view_h - thumb)
+fn rail(mut v: ui.View<Msg>, scroll: f32, content_h: f32, view_h: f32, p: Palette) {
+    if content_h <= view_h { return }
+    let thumb = std.f32.max(28.0, view_h * view_h / content_h)
+    let y = scroll / (content_h - view_h) * (view_h - thumb)
     v.col("rail", ui.Box { w: .Fixed { pt: SCROLLBAR_W }, h: .Fill }) { mut v =>
         v.decorative()
         v.spacer("above", .Fill, .Fixed { pt: y })
@@ -312,32 +317,43 @@ fn notice(mut v: ui.View<Msg>, title: str, detail: str, p: Palette) {
     }
 }
 
-fn alert(mut v: ui.View<Msg>, text: str, w: f32, p: Palette) {
+fn banner(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
+    if s.alert != "" { alert(mut v, s.alert, p.danger, w, p) } else if s.note != "" { alert(mut v, s.note, p.ok, w, p) }
+}
+
+fn alert(mut v: ui.View<Msg>, text: str, ink: ui.Color, w: f32, p: Palette) {
     let outer = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 8.0 } })
     v.row("alert", ui.Box { h: .Fixed { pt: ALERT_H }, style: outer }) { mut v =>
-        let st = v.style(ui.Style { radius: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 4.0, bottom: 0.0 }, bg: .Some(ui.Color.over_srgb(p.bg, p.danger, 0.12)) })
+        let st = v.style(ui.Style { radius: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 4.0, bottom: 0.0 }, bg: .Some(ui.Color.over_srgb(p.bg, ink, 0.12)) })
         v.row("line", ui.Box { h: .Fill, gap: 10.0, align: .Center, style: st }) { mut v =>
-            icon(mut v, "icon", .CircleAlert, 16.0, p.danger)
+            icon(mut v, "icon", .CircleAlert, 16.0, ink)
             let shown = fit(mut v, text, ui.Font.sized(13.0, ui.FACE_MEDIUM), std.f32.max(w - PAD * 2.0 - 90.0, 80.0))
-            label(mut v, "text", shown, 13.0, ui.FACE_MEDIUM, p.danger)
+            label(mut v, "text", shown, 13.0, ui.FACE_MEDIUM, ink)
             v.describe_label(text)
             v.space()
-            icon_button(mut v, "close", "Fechar aviso", .X, p.danger, p, .CloseAlert)
+            icon_button(mut v, "close", "Fechar aviso", .X, ink, p, .CloseAlert)
         }
+    }
+}
+
+fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
+    match s.link {
+        .Connecting => {
+            notice(mut v, "Conectando ao Docker…", "Isso costuma ser rápido.", p)
+            true
+        }
+        .Offline { reason } => {
+            notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p)
+            true
+        }
+        _ => false
     }
 }
 
 fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     header(mut v, s, p)
-    if s.link is .Connecting {
-        notice(mut v, "Conectando ao Docker…", "Isso costuma ser rápido.", p)
-        return
-    }
-    if s.link is .Offline { reason } {
-        notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p)
-        return
-    }
-    if s.alert != "" { alert(mut v, s.alert, w, p) }
+    if offline(mut v, s, p) { return }
+    banner(mut v, s, w, p)
     let cols = Columns.fit(w)
     column_titles(mut v, cols, p)
     if s.containers.len() == 0u64 {
@@ -348,7 +364,7 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         notice(mut v, "Nada por aqui", "Nenhum container combina com a busca e o filtro.", p)
         return
     }
-    let view_h = std.f32.max(0.0, v.height() - HEADER_H - COLUMNS_H - 1.0 - (if s.alert != "" { ALERT_H } else { 0.0 }))
+    let view_h = std.f32.max(0.0, v.height() - HEADER_H - COLUMNS_H - 1.0 - s.banner_h())
     let at = s.window(view_h)
     v.row("body", ui.Box { h: .Fixed { pt: view_h } }) { mut v =>
         v.list("rows", ui.Box { w: .Fixed { pt: std.f32.max(w - SCROLLBAR_W, 0.0) }, h: .Fill }, at) { mut v =>
@@ -359,7 +375,7 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
                 }
             }
         }
-        scrollbar(mut v, s, view_h, p)
+        rail(mut v, s.clamped(s.scroll, view_h), s.content_h, view_h, p)
     }
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
         if e.kind is .Wheel { dy, .. } { .Send(.Scroll { dy, view_h }) } else { .Pass }
@@ -441,6 +457,10 @@ fn detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
                 text_button(mut v, "run", "Iniciar", p.brand, white, .Fill, order(c, .Start))
             }
         }
+        v.row("open", ui.Box { h: .Fixed { pt: CONTROL }, gap: 8.0 }) { mut v =>
+            text_button(mut v, "logs", "Ver logs", p.raised, p.text, .Fill, .Show(.Logs))
+            text_button(mut v, "details", "Detalhes", p.raised, p.text, .Fill, .Show(.Details))
+        }
         if live {
             let samples = s.samples(at)
             chart(mut v, "cpu", "CPU", cpu_text(c), [x.cpu for x in samples], p.info, p)
@@ -479,17 +499,22 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.text) })
     let on_list = s.screen is .Containers
     let open: Option<u64> = if on_list && s.is_listing() { s.open_at() } else { .None }
-    let w = v.width() - SIDE_W - (if open is .Some(_) { DETAIL_W } else { 0.0 })
+    let thing: Option<u64> = if s.screen.kind() is .Some(_) { s.thing_at() } else { .None }
+    let w = std.f32.max(v.width() - SIDE_W - (if open is .Some(_) || thing is .Some(_) { DETAIL_W } else { 0.0 }), 0.0)
     v.row("root", ui.Box { h: .Fill, style: st }) { mut v =>
         sidebar(mut v, s, p)
-        v.col("main", ui.Box { w: .Fixed { pt: std.f32.max(w, 0.0) }, h: .Fill }) { mut v =>
-            if on_list {
-                shortcuts(mut v)
-                containers(mut v, s, w, p)
-            } else {
-                notice(mut v, "Ainda não está pronto", "Esta tela chega na fase 2 do projeto.", p)
+        v.col("main", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+            shortcuts(mut v)
+            match s.screen {
+                .Containers => {
+                    if open is .Some(at) && !(s.tab is .Summary) { container_page(mut v, at, s, w, p) } else { containers(mut v, s, w, p) }
+                }
+                .Disk => disk_page(mut v, s, w, p)
+                .Settings => settings_page(mut v, s, p)
+                _ => things_page(mut v, s, w, p)
             }
         }
         if open is .Some(at) { detail(mut v, at, s, p) }
+        if thing is .Some(at) { thing_detail(mut v, at, s, p) }
     }
 }

@@ -1,0 +1,261 @@
+namespace app
+
+const LOG_KEEP: u64 = 5000u64
+const LOG_DROP: u64 = 1000u64
+const LOG_H: f32 = 19.0
+const THING_H: f32 = 52.0
+
+@derive(Copy, Eq, Show) pub enum Field { Search, Logs, Pull, RunName, RunHost, RunPort }
+
+@derive(Copy, Eq, Show) pub enum Tab { Summary, Logs, Details }
+
+pub struct Thing { id: str, name: str, sub: str, info: str, uses: u64, fixed: bool }
+
+@derive(Copy, Eq, Show) pub enum Load { Idle, Busy, Ready }
+
+pub struct Page {
+    load: Load = .Idle
+    all: Vec<Thing> = []
+    rows: Vec<u64> = []
+    selected: Option<str> = .None
+    asking: bool = false
+    scroll: f32 = 0.0
+}
+
+pub struct PullView { image: str, status: str, current: u64, total: u64 }
+
+pub struct Form { pull: str = "", name: str = "", host: str = "", port: str = "" }
+
+pub struct LogView {
+    lines: Vec<docker_api.LogLine> = []
+    shown: Vec<u64> = []
+    query: str = ""
+    follow: bool = true
+    scroll: f32 = 0.0
+    round: u64 = 0u64
+}
+
+fn Screen.kind(s: Screen) -> Option<docker_api.Kind> {
+    match s {
+        .Images => .Some(.Image)
+        .Volumes => .Some(.Volume)
+        .Networks => .Some(.Network)
+        _ => .None
+    }
+}
+
+fn size_text(bytes: u64) -> str {
+    let mb = bytes.to_f64() / BYTES_PER_MB
+    if mb < 1.0 { return "< 1 MB" }
+    let gb = mb / 1024.0
+    if gb < 1.0 { return "${mb.to_u64()} MB" }
+    let tenths = (gb * 10.0).to_u64()
+    "${tenths / 10u64},${tenths % 10u64} GB"
+}
+
+fn port_of(text: str) -> Option<u16> {
+    match std.num.parse_u64(text.trim()) ?? 0u64 {
+        0u64 => .None
+        n => if n <= 65535u64 { .Some(n.to_u16()) } else { .None }
+    }
+}
+
+fn State.count_uses(mut s: State, list: Vec<docker_api.Container>) {
+    let uses: Map<str, u64> = Map.new<str, u64>()
+    for c in list {
+        uses.bump(c.image_id)
+        for name in c.volumes { uses.bump(name) }
+        for name in c.networks { uses.bump(name) }
+    }
+    s.uses = move uses
+    for i in 0..s.page.all.len() { s.page.all[i].uses = s.uses_of(s.page.all[i]) }
+}
+
+priv fn std.Map.bump(mut m: Map<str, u64>, key: str) {
+    let n = m.get(key) ?? 0u64
+    let _ = m.put(key.clone(), n + 1u64)
+}
+
+priv fn State.uses_of(s: State, t: Thing) -> u64 {
+    let key = if s.screen is .Images { t.id } else { t.name }
+    s.uses.get(key) ?? 0u64
+}
+
+fn State.open_page(mut s: State) {
+    s.page = Page {}
+    if s.screen.kind() is .Some(kind) && s.link is .Online {
+        s.page.load = .Busy
+        s.outbox.push(.Things(kind))
+    }
+}
+
+fn State.show_things(mut s: State, kind: docker_api.Kind, move list: Vec<Thing>) {
+    if s.screen.kind() != .Some(kind) { return }
+    s.page.all = move list
+    s.page.load = .Ready
+    for i in 0..s.page.all.len() { s.page.all[i].uses = s.uses_of(s.page.all[i]) }
+    if s.thing_at() is .None { s.page.selected = .None; s.page.asking = false }
+    s.filter_things()
+}
+
+fn State.filter_things(mut s: State) {
+    let needle = s.query.trim().lower()
+    s.page.rows.clear()
+    for i in 0..s.page.all.len() {
+        let t = s.page.all[i]
+        if needle == "" || t.name.lower().contains(needle) || t.sub.lower().contains(needle) { s.page.rows.push(i) }
+    }
+    s.page.scroll = 0.0
+}
+
+fn State.thing_at(s: State) -> Option<u64> {
+    if s.page.selected is .Some(name) {
+        for i in 0..s.page.all.len() { if s.page.all[i].name == name { return .Some(i) } }
+    }
+    .None
+}
+
+fn State.remove_thing(mut s: State, name: str) {
+    s.page.asking = false
+    let kind = match s.screen.kind() {
+        .Some(k) => k
+        .None => return
+    }
+    for t in s.page.all {
+        if t.name == name && t.uses == 0u64 && !t.fixed {
+            let target = if kind is .Image && t.name == docker_api.NO_NAME { t.id.clone() } else { t.name.clone() }
+            s.alert = ""
+            s.outbox.push(.RemoveThing { kind, name: target })
+            return
+        }
+    }
+}
+
+fn thing_window(rows: u64, scroll: f32, row_h: f32, view_h: f32) -> ui.ListAt {
+    if rows == 0u64 { return ui.ListAt.none() }
+    let anchor = std.num.min((scroll / row_h).to_u64(), rows - 1u64)
+    let first = std.u64.saturating_sub(anchor, 2u64)
+    let end = std.num.min(anchor + (view_h / row_h).to_u64() + 4u64, rows)
+    ui.ListAt { first, end, anchor, top: anchor.to_f32() * row_h - scroll, sticky: .None, count: rows }
+}
+
+fn scroll_by(scroll: f32, dy: f32, rows: u64, row_h: f32, view_h: f32) -> f32 {
+    std.f32.max(0.0, std.f32.min(scroll + dy, rows.to_f32() * row_h - view_h))
+}
+
+fn LogView.accept(l: LogView, line: docker_api.LogLine) -> bool { l.query == "" || line.text.lower().contains(l.query.lower()) }
+
+fn LogView.refilter(mut l: LogView) {
+    l.shown.clear()
+    for i in 0..l.lines.len() { if l.accept(l.lines[i]) { l.shown.push(i) } }
+}
+
+fn LogView.add(mut l: LogView, move fresh: Vec<docker_api.LogLine>) {
+    for line in fresh {
+        if l.accept(line) { l.shown.push(l.lines.len()) }
+        l.lines.push(line.clone())
+    }
+    if l.lines.len() > LOG_KEEP + LOG_DROP {
+        let from = l.lines.len() - LOG_KEEP
+        l.lines = [l.lines[i].clone() for i in from..l.lines.len()]
+        l.refilter()
+    }
+}
+
+fn LogView.restart(mut l: LogView) {
+    l.lines.clear()
+    l.shown.clear()
+    l.scroll = 0.0
+    l.follow = true
+    l.round += 1u64
+}
+
+fn LogView.offset(l: LogView, view_h: f32) -> f32 {
+    let most = std.f32.max(0.0, l.shown.len().to_f32() * LOG_H - view_h)
+    if l.follow { most } else { std.f32.min(l.scroll, most) }
+}
+
+fn LogView.wheel(mut l: LogView, dy: f32, view_h: f32) {
+    let next = scroll_by(l.offset(view_h), dy, l.shown.len(), LOG_H, view_h)
+    let most = std.f32.max(0.0, l.shown.len().to_f32() * LOG_H - view_h)
+    l.follow = next >= most - 1.0
+    l.scroll = next
+}
+
+fn State.log_target(s: State) -> (str, u64) {
+    if s.tab is .Logs && s.screen is .Containers && s.link is .Online && s.selected is .Some(id) { (id.clone(), s.logs.round) } else { ("", 0u64) }
+}
+
+fn State.log_text(s: State) -> str {
+    let out = ""
+    for i in s.logs.shown { out.push(s.logs.lines[i].text); out.push("\n") }
+    out
+}
+
+fn State.typed(mut s: State, field: Field, move text: str) {
+    match field {
+        .Search => {
+            s.query = move text
+            s.scroll = 0.0
+            if s.screen.kind() is .Some(_) { s.filter_things() } else { s.rebuild() }
+        }
+        .Logs => {
+            s.logs.query = move text
+            s.logs.refilter()
+        }
+        .Pull => s.form.pull = move text
+        .RunName => s.form.name = move text
+        .RunHost => s.form.host = move text
+        .RunPort => s.form.port = move text
+    }
+}
+
+fn State.start_pull(mut s: State) {
+    let image = s.form.pull.trim()
+    if image == "" || s.pull is .Some(_) { return }
+    s.alert = ""
+    s.pull = .Some(PullView { image: image.clone(), status: "Começando", current: 0u64, total: 0u64 })
+    s.outbox.push(.Pull(image))
+}
+
+fn State.run_selected(mut s: State) {
+    let at = match s.thing_at() {
+        .Some(i) => i
+        .None => return
+    }
+    let host = port_of(s.form.host)
+    let port = port_of(s.form.port)
+    let none = s.form.host.trim() == "" && s.form.port.trim() == ""
+    if !none && (host is .None || port is .None) {
+        s.alert = "As duas portas precisam ser números de 1 a 65535. Ou deixe as duas vazias."
+        return
+    }
+    s.alert = ""
+    let t = s.page.all[at]
+    let image = if t.name == docker_api.NO_NAME { t.id.clone() } else { t.name.clone() }
+    s.outbox.push(.Run { image, name: s.form.name.trim(), host: host ?? 0u16, port: port ?? 0u16 })
+}
+
+fn State.banner_h(s: State) -> f32 { if s.alert != "" || s.note != "" { ALERT_H } else { 0.0 } }
+
+fn State.step_thing(mut s: State, by: i64) {
+    let n = s.page.rows.len().to_i64()
+    if n == 0i64 { return }
+    let from: i64 = loop (i: u64 = 0u64) {
+        if i >= s.page.rows.len() { break if by > 0i64 { -1i64 } else { n } }
+        if s.page.selected == .Some(s.page.all[s.page.rows[i]].name.clone()) { break i.to_i64() }
+        continue(i + 1u64)
+    }
+    let to = from + by
+    if to < 0i64 || to >= n { return }
+    s.pick_thing(s.page.all[s.page.rows[to.to_u64()]].name)
+    s.page.scroll = std.f32.max(0.0, (to.to_f32() - 4.0) * THING_H)
+}
+
+fn State.pick_thing(mut s: State, name: str) {
+    s.page.selected = .Some(name.clone())
+    s.page.asking = false
+    s.form.name = ""
+    s.form.host = ""
+    s.form.port = ""
+}

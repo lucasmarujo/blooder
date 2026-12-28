@@ -28,13 +28,13 @@ priv fn items(s: State) -> u64 {
 
 test "a query matches name, image or project without caring about case" {
     let s = sample_state(0u64)
-    send(mut s, .Search("POSTGRES"))
+    send(mut s, .Typed { field: .Search, text: "POSTGRES" })
     assert items(s) == 1u64
-    send(mut s, .Search("loja"))
+    send(mut s, .Typed { field: .Search, text: "loja" })
     assert items(s) == 5u64
-    send(mut s, .Search("nada-disso"))
+    send(mut s, .Typed { field: .Search, text: "nada-disso" })
     assert s.rows.len() == 0u64
-    send(mut s, .Search(""))
+    send(mut s, .Typed { field: .Search, text: "" })
     assert items(s) == 11u64
 }
 
