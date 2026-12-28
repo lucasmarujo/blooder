@@ -1,0 +1,17 @@
+namespace unix
+
+const DEFAULT_SOCKET: str = "/var/run/docker.sock"
+const MAX_REPLY: u64 = 65536u64
+
+pub fn main() fails { std.sys.IoError, http.BadReply, http.BodyTooLarge, std.Malformed } {
+    provide { std.sys.Host } {
+        let path = std.sys.Env.var("BLOODER_SOCKET") ?? DEFAULT_SOCKET
+        let fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close(move fd)?
+        std.sys.Net.send(fd, "GET /_ping HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n")?
+        let rx = std.bytes.Bytes.new()
+        while rx.len() < MAX_REPLY && std.sys.Net.recv_upto(fd, mut rx, MAX_REPLY)? > 0 {}
+        let reply = http.parse_reply(rx.view_of(), false)?
+        std.sys.Stdio.write_out("ping status=${reply.status} body=${std.text.from_utf8_slice(reply.body)?}\n")?
+    }
+}

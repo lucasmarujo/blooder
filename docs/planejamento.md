@@ -161,16 +161,21 @@ Cada medição registra máquina, sistema, versões, número de repetições e m
 
 ### Fase 0: provas técnicas
 
-- [ ] Instalar o Blood 0.0.26 no Windows, no macOS e no Linux.
-- [ ] Criar `workspace.blood`, com arquivos em LF e `.blood/` fora do Git.
-- [ ] Abrir uma janela do `ui` com uma lista de 1.000 linhas nos três sistemas.
-- [ ] Chamar `/_ping` por socket Unix no macOS e no Linux.
-- [ ] Chamar `/_ping` por named pipe no Windows, pela FFI.
-- [ ] Ler `/events` em fluxo e cancelar sem vazar conexão.
-- [ ] Abrir um `exec` interativo.
+Resultados em [`fase-0.md`](fase-0.md).
+
+- [x] Instalar o Blood 0.0.26 no Windows e no Linux.
+- [ ] Instalar o Blood 0.0.26 no macOS.
+- [x] Criar `workspace.blood`, com arquivos em LF e `.blood/` fora do Git.
+- [x] Abrir uma janela do `ui` com uma lista de 1.000 linhas no Windows.
+- [ ] Abrir a mesma janela no macOS e no Linux.
+- [x] Chamar `/_ping` por socket Unix no Linux.
+- [ ] Chamar `/_ping` por socket Unix no macOS.
+- [x] Chamar `/_ping` por named pipe no Windows, pela FFI.
+- [x] Ler `/events` em fluxo e cancelar sem vazar conexão.
+- [x] Abrir um `exec` interativo.
 - [ ] Ligar uma máquina virtual mínima no macOS a partir do Blood.
-- [ ] Medir o canal `wsl.exe` com vários fluxos ao mesmo tempo.
-- [ ] Medir o Docker Desktop.
+- [x] Medir o canal `wsl.exe` com vários fluxos ao mesmo tempo.
+- [ ] Medir o Docker Desktop: memória anotada, falta o tempo de partida.
 
 **Pronto quando:** cada prova tem um resultado escrito em `docs/`. Se a janela no Windows falhar, a fase 2 começa por macOS e Linux.
 

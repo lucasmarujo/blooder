@@ -1,0 +1,13 @@
+namespace docker
+
+test "head_end finds the blank line" {
+    assert head_end("HTTP/1.1 200 OK\r\n\r\nOK") == .Some(19)
+}
+
+test "head_end waits for a split blank line" {
+    assert head_end("HTTP/1.1 200 OK\r\n\r") == .None
+}
+
+test "request states the body length" {
+    assert request("POST", "/x", "", "{}").ends_with("Content-Length: 2\r\n\r\n{}")
+}

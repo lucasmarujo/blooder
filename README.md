@@ -13,7 +13,7 @@ Windows · macOS · Linux
 </div>
 
 > [!WARNING]
-> **O Blooder está em fase de planejamento. Ainda não há nada para instalar.**
+> **O Blooder está na fase de provas técnicas. Ainda não há nada para instalar.**
 > A linguagem Blood também está em pré-alpha e muda sem compatibilidade entre versões.
 
 ## O que é
@@ -41,7 +41,7 @@ O app, a ponte com o motor e a linha de comando são escritos em Blood. Os conta
 
 | Fase | Entrega | Estado |
 |---|---|---|
-| 0 | Provas técnicas e medição inicial | A fazer |
+| 0 | Provas técnicas e medição inicial | Em andamento, [resultados](docs/fase-0.md) |
 | 1 | Cliente da API do Docker em Blood | A fazer |
 | 2 | App usando um Docker já instalado | A fazer |
 | 3 | Motor próprio nos três sistemas | A fazer |

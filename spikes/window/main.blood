@@ -1,0 +1,50 @@
+namespace window
+
+const DEFAULT_ROWS: u64 = 1000u64
+
+@derive(Copy, Eq) pub enum Msg { Select(u64) }
+
+@derive(Copy) pub struct State { rows: u64 = DEFAULT_ROWS, selected: Option<u64> = .None }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let row = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0)
+        radius: 8.0
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+    })
+    let active = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), radius: 8.0, bg: .Some(t.surface) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("title", "Blooder", title)
+        v.text("count", "${s.rows} containers de teste", muted)
+        v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            for i in 0..s.rows {
+                let style = if s.selected is .Some(at) && at == i { active } else { row }
+                v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style }) { mut v =>
+                    v.on_click(.Select(i))
+                    v.text("name", "container-${i}", ui.StyleId.none())
+                    v.space()
+                    v.text("state", "running", muted)
+                }
+            }
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Select(i) => s.selected = .Some(i)
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemEnv } {
+        let args = std.os.args()
+        let rows = if args.len() == 1 { std.num.parse_u64(args[0]) ?? DEFAULT_ROWS } else { DEFAULT_ROWS }
+        ui.run("Blooder", 720.0, 520.0, State { rows }, draw, on)
+    }
+}

@@ -1,0 +1,19 @@
+Package {
+    name: "transport"
+    version: "0.0.1"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "CreateFileW",
+            "CreateEventW",
+            "ResetEvent",
+            "ReadFile",
+            "WriteFile",
+            "WaitForSingleObject",
+            "GetOverlappedResult",
+            "CancelIoEx",
+            "CloseHandle",
+            "GetLastError",
+        ]
+    }
+}

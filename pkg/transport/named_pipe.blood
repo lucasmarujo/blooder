@@ -1,0 +1,124 @@
+namespace transport
+
+const GENERIC_READ_WRITE: u32 = 0xC000_0000u32
+const OPEN_EXISTING: u32 = 3u32
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000u32
+const SECURITY_SQOS_PRESENT_ANONYMOUS: u32 = 0x0010_0000u32
+const INVALID_HANDLE: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+const ERROR_BROKEN_PIPE: u32 = 109u32
+const ERROR_PIPE_NOT_CONNECTED: u32 = 233u32
+const ERROR_IO_PENDING: u32 = 997u32
+const ERROR_OPERATION_ABORTED: u32 = 995u32
+const WAIT_OBJECT_0: u32 = 0u32
+const WAIT_TIMEOUT: u32 = 258u32
+const OVERLAPPED_WORDS: u64 = 4u64
+const READ_CHUNK: u64 = 65536u64
+
+@target(os: "windows")
+pub shareable extern service PipeSys {
+    fn create_file_w(@ptr path: [u16], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    fn create_event_w(security: u64, manual_reset: i32, initial_state: i32, name: u64) -> u64 = "CreateEventW"
+    fn reset_event(event: u64) -> i32 = "ResetEvent"
+    fn read_file(handle: u64, @ptr mut buf: [u8], len: u32, read: u64, @ptr mut overlapped: [u64]) -> i32 = "ReadFile"
+    fn write_file(handle: u64, @ptr buf: [u8], len: u32, written: u64, @ptr mut overlapped: [u64]) -> i32 = "WriteFile"
+    fn wait_for_single_object(handle: u64, timeout_ms: u32) -> u32 = "WaitForSingleObject"
+    fn get_overlapped_result(handle: u64, @ptr mut overlapped: [u64], mut transferred: u32, wait: i32) -> i32 = "GetOverlappedResult"
+    fn cancel_io_ex(handle: u64, @ptr mut overlapped: [u64]) -> i32 = "CancelIoEx"
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    fn get_last_error() -> u32 = "GetLastError"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Received { Data(u64), TimedOut, Closed }
+
+pub linear struct Pipe {
+    priv handle: u64
+    priv event: u64
+    priv path: str
+    priv overlapped: Vec<u64>
+    priv chunk: Vec<u8>
+}
+
+priv fn last_error(path: str) -> std.sys.IoError needs { PipeSys } {
+    std.sys.win_error_to_io(PipeSys.get_last_error(), path)
+}
+
+pub fn Pipe.open(path: str) -> Pipe needs { PipeSys } fails { std.sys.IoError } {
+    let wide: Vec<u16> = std.sys.utf8_to_utf16_nul(path)
+    let handle = PipeSys.create_file_w(
+        wide.view_of(),
+        GENERIC_READ_WRITE,
+        0u32,
+        0u64,
+        OPEN_EXISTING,
+        FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT_ANONYMOUS,
+        0u64,
+    )
+    if handle == INVALID_HANDLE { fail last_error(path) }
+    let event = PipeSys.create_event_w(0u64, 1i32, 0i32, 0u64)
+    if event == 0u64 {
+        let err = last_error(path)
+        let _ = PipeSys.close_handle(handle)
+        fail err
+    }
+    Pipe {
+        handle
+        event
+        path: path.clone()
+        overlapped: Vec.filled<u64>(OVERLAPPED_WORDS, 0u64)
+        chunk: Vec.filled<u8>(READ_CHUNK, 0u8)
+    }
+}
+
+priv fn arm(mut p: Pipe) needs { PipeSys } fails { std.sys.IoError } {
+    if PipeSys.reset_event(p.event) == 0i32 { fail last_error(p.path) }
+    for i in 0..OVERLAPPED_WORDS { p.overlapped[i] = 0u64 }
+    p.overlapped[3] = p.event
+}
+
+priv fn finish(mut p: Pipe, started: i32, timeout_ms: u32) -> Received needs { PipeSys } fails { std.sys.IoError } {
+    if started == 0i32 {
+        let code = PipeSys.get_last_error()
+        if code == ERROR_BROKEN_PIPE || code == ERROR_PIPE_NOT_CONNECTED { return .Closed }
+        if code != ERROR_IO_PENDING { fail std.sys.win_error_to_io(code, p.path) }
+        if PipeSys.wait_for_single_object(p.event, timeout_ms) != WAIT_OBJECT_0 {
+            let _ = PipeSys.cancel_io_ex(p.handle, mut p.overlapped.slice_mut(0, OVERLAPPED_WORDS))
+        }
+    }
+    let count: u32 = 0u32
+    if PipeSys.get_overlapped_result(p.handle, mut p.overlapped.slice_mut(0, OVERLAPPED_WORDS), mut count, 1i32) == 0i32 {
+        let code = PipeSys.get_last_error()
+        if code == ERROR_OPERATION_ABORTED { return .TimedOut }
+        if code == ERROR_BROKEN_PIPE || code == ERROR_PIPE_NOT_CONNECTED { return .Closed }
+        fail std.sys.win_error_to_io(code, p.path)
+    }
+    if count == 0u32 { .Closed } else { .Data(count.to_u64()) }
+}
+
+pub fn Pipe.read_within(mut p: Pipe, mut into: std.bytes.Bytes, timeout_ms: u32) -> Received needs { PipeSys } fails { std.sys.IoError } {
+    arm(mut p)?
+    let started = PipeSys.read_file(p.handle, mut p.chunk.slice_mut(0, READ_CHUNK), READ_CHUNK.to_u32(), 0u64, mut p.overlapped.slice_mut(0, OVERLAPPED_WORDS))
+    let got = finish(mut p, started, timeout_ms)?
+    if got is .Data(n) { into.push_bytes(p.chunk.view_of()[0..n]) }
+    got
+}
+
+pub fn Pipe.write_all(mut p: Pipe, bytes: [u8], timeout_ms: u32) needs { PipeSys } fails { std.sys.IoError } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        let end = std.num.min(sent + READ_CHUNK, bytes.len())
+        arm(mut p)?
+        let started = PipeSys.write_file(p.handle, bytes[sent..end], (end - sent).to_u32(), 0u64, mut p.overlapped.slice_mut(0, OVERLAPPED_WORDS))
+        match finish(mut p, started, timeout_ms)? {
+            .Data(n) => sent += n
+            .TimedOut => fail std.sys.io(.TimedOut, p.path)
+            .Closed => fail std.sys.io(.BrokenPipe, p.path)
+        }
+    }
+}
+
+pub fn Pipe.close(move p: Pipe) needs { PipeSys } {
+    let Pipe { handle, event, path: _, overlapped: _, chunk: _ } = move p
+    let _ = PipeSys.close_handle(handle)
+    let _ = PipeSys.close_handle(event)
+}

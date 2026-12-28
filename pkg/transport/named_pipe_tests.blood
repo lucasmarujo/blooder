@@ -1,0 +1,14 @@
+namespace transport
+
+test "a missing pipe is not found" {
+    if std.os.target() is .Windows {
+        provide { PipeSys } {
+            let found = try {
+                let pipe = Pipe.open(r"\\.\pipe\blooder_missing_pipe")?
+                pipe.close()
+                true
+            } catch { std.sys.IoError { kind, .. } => { assert kind is .NotFound; false } }
+            assert !found
+        }
+    }
+}

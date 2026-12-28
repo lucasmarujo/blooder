@@ -1,0 +1,11 @@
+namespace window
+
+test "clicking a row selects it" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(8192, 720.0, 520.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let row = ui.key("root").child("list").index(3)
+    w.input_with(mut s, .Activate { id: row }, draw, on)
+    assert s.selected == .Some(3)
+}
