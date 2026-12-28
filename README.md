@@ -50,6 +50,10 @@ O app, a ponte com o motor e a linha de comando são escritos em Blood. Os conta
 
 Detalhes, riscos e critérios de pronto em [docs/planejamento.md](docs/planejamento.md).
 
+## Licença
+
+**Todos os direitos reservados.** O repositório é público só para leitura. Ninguém pode copiar, usar, modificar, distribuir ou vender nada deste projeto, nem pagando. Não há licença comercial. Leia a [LICENSE](LICENSE).
+
 ## Aviso
 
 Projeto independente, sem vínculo com a Docker, Inc. Docker e Docker Desktop são marcas da Docker, Inc.

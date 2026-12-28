@@ -250,7 +250,7 @@ Cada medição registra máquina, sistema, versões, número de repetições e m
 
 ## 12. Em aberto
 
-- [ ] Licença do repositório. Sem uma, outras pessoas não têm permissão para reutilizar o código. Sugestão: MIT, a mesma do Blood.
+- [x] Licença do repositório: proprietária, todos os direitos reservados. Ver [`LICENSE`](../LICENSE).
 - [ ] Conta de desenvolvedor Apple usada para assinar o app.
 - [ ] Certificado de assinatura no Windows.
 - [ ] Idioma da interface: português, inglês ou os dois.
