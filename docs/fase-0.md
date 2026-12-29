@@ -1,5 +1,7 @@
 # Resultados da fase 0
 
+> Provas do começo do projeto. Os números do app pronto estão em [medicoes.md](medicoes.md).
+
 Medido em 28/12/2026 num Windows 11 com Intel Core 7 150U, 32 GB de memória, Blood 0.0.26, Clang 23.1.7 e Docker Desktop 4.94.0 (motor 29.8.2).
 
 ## Resumo

@@ -198,34 +198,40 @@ Resultados em [`fase-0.md`](fase-0.md).
 - [x] Encontrar o motor pelo `docker context`.
 - [x] Telas de containers, detalhe, imagens, volumes e redes.
 - [x] Atualização por eventos e reconexão.
-- [ ] Teclado, leitor de tela, temas claro e escuro.
+- [x] Teclado, leitor de tela, temas claro e escuro.
 
 **Pronto quando:** dá para passar um dia de trabalho sem abrir a interface do Docker Desktop.
 
 ### Fase 3: motor próprio
 
-- [ ] Linux: detectar, ligar e diagnosticar.
-- [ ] Windows: distribuição WSL2, agente e named pipe.
+- [x] Linux: detectar, ligar e diagnosticar.
+- [x] Windows: distribuição WSL2, agente e named pipe.
 - [ ] macOS: máquina virtual, agente, virtiofs e socket.
-- [ ] Portas, DNS, suspensão do computador e troca de rede.
-- [ ] `blooder doctor`.
+- [x] Portas, DNS e acesso ao Windows por `host.docker.internal`, com prova em `tools/motor.sh`.
+- [ ] Suspender o computador e trocar de rede com o motor ligado.
+- [x] `blooder doctor`.
 
 **Pronto quando:** `docker run`, `docker build` e `docker compose up` funcionam nos três sistemas sem o Docker Desktop.
 
 ### Fase 4: desempenho
 
-- [ ] Rodar todas as medições da seção 7.
-- [ ] Desligamento automático e devolução de memória.
-- [ ] Ajustar compartilhamento de arquivos.
+- [x] Medições da seção 7 no Windows, em [`medicoes.md`](medicoes.md).
+- [ ] Tempo de partida do Docker Desktop, para comparar.
+- [ ] As mesmas medições num Linux com placa de vídeo.
+- [x] Desligamento automático e devolução de memória.
+- [x] Comparar o compartilhamento de arquivos com o Docker Desktop: empate.
 - [ ] Teste de 24 horas para achar vazamentos.
 
 **Pronto quando:** as metas foram atingidas ou corrigidas com o motivo escrito, e a comparação está publicada.
 
 ### Fase 5: versão 0.1
 
-- [ ] Instalador no Windows, `.dmg` assinado e notarizado no macOS, `.tar.gz` e `.deb` no Linux.
-- [ ] Desinstalar sem deixar restos e sem apagar dados em silêncio.
-- [ ] SHA-256 de cada arquivo e guia de instalação.
+- [x] Instalador no Windows.
+- [x] `.tar.gz` e `.deb` no Linux.
+- [ ] Assinatura do instalador do Windows.
+- [ ] `.dmg` assinado e notarizado no macOS.
+- [x] Desinstalar sem deixar restos e sem apagar dados em silêncio.
+- [x] SHA-256 de cada arquivo e guia de instalação.
 
 **Pronto quando:** uma pessoa de fora instala e roda `hello-world` só com o guia.
 
@@ -264,6 +270,7 @@ Resultados em [`fase-0.md`](fase-0.md).
 - [ ] Conta de desenvolvedor Apple usada para assinar o app.
 - [ ] Certificado de assinatura no Windows.
 - [ ] Idioma da interface: português, inglês ou os dois.
+- [ ] Termo de uso para quem instala. A licença atual proíbe até usar o app.
 
 ## Fontes
 

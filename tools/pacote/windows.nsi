@@ -9,6 +9,12 @@ ManifestDPIAware true
 
 !define NAME "Blooder"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Blooder"
+!ifndef DATA
+  !define DATA "$LOCALAPPDATA\Blooder"
+!endif
+!ifndef PREFS
+  !define PREFS "$APPDATA\Blooder"
+!endif
 !ifndef ENV_KEY
   !define ENV_KEY "Environment"
 !endif
@@ -86,7 +92,7 @@ Section "Blooder"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$SMPROGRAMS\Blooder.lnk" "$INSTDIR\Blooder.exe"
-  nsExec::Exec 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\bin\caminho.ps1" por "$INSTDIR\bin" "$LOCALAPPDATA\Blooder\cli" "${ENV_KEY}"'
+  nsExec::Exec 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\bin\caminho.ps1" por "$INSTDIR\bin" "${DATA}\cli" "${ENV_KEY}"'
   Pop $0
   WriteRegStr HKCU "Software\Blooder" "Pasta" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${NAME}"
@@ -104,7 +110,7 @@ SectionEnd
 
 Section "Uninstall"
   StrCpy $Erase 0
-  ${If} ${FileExists} "$LOCALAPPDATA\Blooder\engine\ext4.vhdx"
+  ${If} ${FileExists} "${DATA}\engine\ext4.vhdx"
     MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Apagar também os containers, imagens e volumes do motor do Blooder?$\r$\n$\r$\nSim: apaga tudo. Não tem volta.$\r$\nNão: guarda tudo para quando você instalar de novo." /SD IDNO IDNO keep
     StrCpy $Erase 1
     keep:
@@ -117,10 +123,10 @@ Section "Uninstall"
       MessageBox MB_ICONSTOP "Não consegui apagar o motor. Nada foi desinstalado. Tente de novo." /SD IDOK
       Abort
     ${EndIf}
-    RMDir /r "$LOCALAPPDATA\Blooder"
-    RMDir /r "$APPDATA\Blooder"
+    RMDir /r "${DATA}"
+    RMDir /r "${PREFS}"
   ${EndIf}
-  nsExec::Exec 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\bin\caminho.ps1" tirar "$INSTDIR\bin" "$LOCALAPPDATA\Blooder\cli" "${ENV_KEY}"'
+  nsExec::Exec 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\bin\caminho.ps1" tirar "$INSTDIR\bin" "${DATA}\cli" "${ENV_KEY}"'
   Pop $0
   DeleteRegValue HKCU "${RUN_KEY}" "Blooder"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
