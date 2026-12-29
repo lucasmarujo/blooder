@@ -235,4 +235,5 @@ fn shell_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
     v.on_input { move e =>
         if e.kind is .Mods || e.kind is .KeyUp { .. } || e.kind is .Leave { .Pass } else { .Send(.ShellEvent(move e)) }
     }
+    v.describe_label("Terminal")
 }

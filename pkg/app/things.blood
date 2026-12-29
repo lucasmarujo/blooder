@@ -9,7 +9,7 @@ const THING_H: f32 = 52.0
 
 @derive(Copy, Eq, Show) pub enum Tab { Summary, Logs, Details, Terminal }
 
-pub struct Thing { id: str, name: str, sub: str, info: str, uses: u64, fixed: bool }
+pub struct Thing { id: str, name: str, sub: str, info: str, uses: u64, fixed: bool, place: str = "" }
 
 @derive(Copy, Eq, Show) pub enum Load { Idle, Busy, Ready }
 
@@ -44,6 +44,8 @@ fn Screen.kind(s: Screen) -> Option<docker_api.Kind> {
     }
 }
 
+const MAX_USERS: u64 = 8u64
+
 fn stopped_text(count: u64) -> str { if count == 1u64 { "1 parado" } else { "$count parados" } }
 
 fn size_text(bytes: u64) -> str {
@@ -65,12 +67,15 @@ fn port_of(text: str) -> Option<u16> {
 
 fn State.count_uses(mut s: State, list: Vec<docker_api.Container>) {
     let uses: Map<str, u64> = Map.new<str, u64>()
+    let users: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
     for c in list {
         uses.bump(c.image_id)
-        for name in c.volumes { uses.bump(name) }
-        for name in c.networks { uses.bump(name) }
+        users.enlist(c.image_id, c.name)
+        for name in c.volumes { uses.bump(name); users.enlist(name, c.name) }
+        for name in c.networks { uses.bump(name); users.enlist(name, c.name) }
     }
     s.uses = move uses
+    s.users = move users
     for i in 0..s.page.all.len() { s.page.all[i].uses = s.uses_of(s.page.all[i]) }
 }
 
@@ -79,9 +84,22 @@ priv fn std.Map.bump(mut m: Map<str, u64>, key: str) {
     let _ = m.put(key.clone(), n + 1u64)
 }
 
-priv fn State.uses_of(s: State, t: Thing) -> u64 {
-    let key = if s.screen is .Images { t.id } else { t.name }
-    s.uses.get(key) ?? 0u64
+priv fn std.Map.enlist(mut m: Map<str, Vec<str>>, key: str, name: str) {
+    let names = m.get(key) ?? []
+    if names.len() >= MAX_USERS { return }
+    names.push(name.clone())
+    let _ = m.put(key.clone(), move names)
+}
+
+priv fn State.use_key(s: State, t: Thing) -> str { if s.screen is .Images { t.id.clone() } else { t.name.clone() } }
+
+priv fn State.uses_of(s: State, t: Thing) -> u64 { s.uses.get(s.use_key(t)) ?? 0u64 }
+
+fn State.users_of(s: State, t: Thing) -> Vec<str> {
+    let names = s.users.get(s.use_key(t)) ?? []
+    let shown = names.len()
+    if t.uses > shown { names.push("e mais ${t.uses - shown}") }
+    names
 }
 
 fn State.open_page(mut s: State) {

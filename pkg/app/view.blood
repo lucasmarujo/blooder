@@ -62,6 +62,7 @@ fn icon_button(mut v: ui.View<Msg>, key: str, name: str, i: Icon, ink: ui.Color,
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(p.wash(0.09))
             pressed_bg: .Some(p.wash(0.15))
+            focus_for: v.scope_id().child("action")
         })
         v.button_box("action", "", .Fill, .Fill, st, move msg)
         v.describe_label(name)
@@ -78,6 +79,7 @@ fn text_button(mut v: ui.View<Msg>, key: str, name: str, bg: ui.Color, ink: ui.C
         bg: .Some(bg)
         hover_bg: .Some(ui.Color.over_srgb(bg, ink, 0.10))
         pressed_bg: .Some(ui.Color.over_srgb(bg, ink, 0.18))
+        focus_for: v.scope_id().child(key)
         color: .Some(ink)
     })
     v.button_box(key, name, w, .Fixed { pt: CONTROL }, st, move msg)
@@ -91,6 +93,7 @@ fn nav(mut v: ui.View<Msg>, key: str, name: str, i: Icon, count: str, screen: Sc
         pad: ui.Insets.xy(10.0, 0.0)
         bg: .Some(if on_screen { p.wash(0.09) } else { ui.Color.clear() })
         hover_bg: .Some(p.wash(if on_screen { 0.09 } else { 0.05 }))
+        focus_for: v.scope_id().child(key)
     })
     v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center, style: st }) { mut v =>
         v.on_click(.Go(screen))
@@ -150,6 +153,7 @@ fn filter_tab(mut v: ui.View<Msg>, key: str, name: str, f: Filter, s: State, p: 
         bg: .Some(if chosen { p.wash(0.12) } else { ui.Color.clear() })
         hover_bg: .Some(p.wash(if chosen { 0.12 } else { 0.05 }))
         color: .Some(if chosen { p.text } else { p.muted })
+        focus_for: v.scope_id().child(key)
     })
     v.button_box(key, name, .Fixed { pt: 78.0 }, .Fixed { pt: 26.0 }, st, .SetFilter(f))
     v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -165,6 +169,7 @@ fn search_box(mut v: ui.View<Msg>, hint: str, s: State, p: Palette) {
             border_w: 1.0
             border: .Some(p.line)
             color: .Some(if s.query == "" { p.muted } else { p.text })
+            focus_for: v.scope_id().child("search")
         })
         v.field("search", hint, s.query, ui.FieldSpec { h: .Fixed { pt: CONTROL }, style: field }) { move text => Msg.Typed { field: .Search, text: move text } }
         let inset = v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 8.0, right: 0.0, bottom: 0.0 } })
@@ -261,7 +266,7 @@ fn project_tools(mut v: ui.View<Msg>, project: Project, s: State, p: Palette) {
 
 fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
     let project = s.projects[at]
-    let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 6.0, top: 8.0, right: PAD, bottom: 0.0 }, hover_bg: .Some(p.wash(0.03)) })
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 6.0, top: 8.0, right: PAD, bottom: 0.0 }, hover_bg: .Some(p.wash(0.03)), focus_for: v.scope_id().index(ix) })
     v.row_ix(ix, ui.Box { h: .Fixed { pt: GROUP_H }, gap: 8.0, align: .Center, style: st }) { mut v =>
         v.on_click(.ToggleProject(at))
         v.describe_label(project.name)
@@ -300,6 +305,7 @@ fn item_row(mut v: ui.View<Msg>, ix: u64, at: u64, cols: Columns, s: State, p: P
             pad: ui.Insets.xy(10.0, 0.0)
             bg: .Some(if chosen { p.wash(0.09) } else { ui.Color.clear() })
             hover_bg: .Some(p.wash(if chosen { 0.09 } else { 0.045 }))
+            focus_for: v.scope_id().child("line")
         })
         v.row("line", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
             v.on_click(.Pick(c.id.clone()))
@@ -328,14 +334,31 @@ fn item_row(mut v: ui.View<Msg>, ix: u64, at: u64, cols: Columns, s: State, p: P
     }
 }
 
-fn rail(mut v: ui.View<Msg>, scroll: f32, content_h: f32, view_h: f32, p: Palette) {
+const THUMB_MIN: f32 = 28.0
+
+fn rail_target(ev: ui.DragEvent, grab: f32, scroll: f32, content_h: f32, view_h: f32) -> f32 {
+    let thumb = std.f32.max(THUMB_MIN, view_h * view_h / content_h)
+    let ratio = (content_h - view_h) / std.f32.max(view_h - thumb, 1.0)
+    if !(ev.kind is .Start) { return grab + (ev.y - ev.start_y) * ratio }
+    let at = ev.y - ev.rect.y
+    let top = scroll / ratio
+    if at >= top && at <= top + thumb { scroll } else { (at - thumb / 2.0) * ratio }
+}
+
+fn rail(mut v: ui.View<Msg>, grab: f32, scroll: f32, content_h: f32, view_h: f32, p: Palette) {
     if content_h <= view_h { return }
-    let thumb = std.f32.max(28.0, view_h * view_h / content_h)
+    let thumb = std.f32.max(THUMB_MIN, view_h * view_h / content_h)
     let y = scroll / (content_h - view_h) * (view_h - thumb)
+    v.key(.PageDown, ui.Mods {}, .Rail { start: false, to: scroll + view_h, view_h })
+    v.key(.PageUp, ui.Mods {}, .Rail { start: false, to: scroll - view_h, view_h })
+    v.key(.Home, ui.Mods {}, .Rail { start: false, to: 0.0, view_h })
+    v.key(.End, ui.Mods {}, .Rail { start: false, to: content_h, view_h })
     v.col("rail", ui.Box { w: .Fixed { pt: SCROLLBAR_W }, h: .Fill }) { mut v =>
-        v.decorative()
+        v.describe_label("Barra de rolagem")
+        let owner = v.scope_id()
+        v.on_drag { ev => if ev.kind is .Start || ev.kind is .Move { .Some(.Rail { start: ev.kind is .Start, to: rail_target(ev, grab, scroll, content_h, view_h), view_h }) } else { .None } }
         v.spacer("above", .Fill, .Fixed { pt: y })
-        let st = v.style(ui.Style { bg: .Some(p.wash(0.22)), radius: 3.0 })
+        let st = v.style(ui.Style { bg: .Some(p.wash(0.22)), radius: 3.0, focus_for: owner })
         v.rect("thumb", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: thumb }, style: st })
     }
 }
@@ -424,11 +447,12 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
                 }
             }
         }
-        rail(mut v, s.clamped(s.scroll, view_h), s.content_h, view_h, p)
+        rail(mut v, s.grab, s.clamped(s.scroll, view_h), s.content_h, view_h, p)
     }
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
         if e.kind is .Wheel { dy, .. } { .Send(.Scroll { dy, view_h }) } else { .Pass }
     }
+    v.describe_label("Lista de containers")
 }
 
 fn plot_y(value: f32, top: f32, h: f32) -> f32 { h - 2.0 - std.f32.min(1.0, value / top) * (h - 4.0) }

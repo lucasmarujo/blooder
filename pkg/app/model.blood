@@ -85,6 +85,7 @@ pub enum Msg {
     Typed { field: Field, text: str }
     FocusSearch
     Scroll { dy: f32, view_h: f32 }
+    Rail { start: bool, to: f32, view_h: f32 }
     ToggleTheme
     UseOwn(bool)
     Power(bool)
@@ -105,6 +106,7 @@ pub struct State {
     rows: Vec<Row> = []
     tops: Vec<f32> = []
     content_h: f32 = 0.0
+    grab: f32 = 0.0
     scroll: f32 = 0.0
     view_h: f32 = DEFAULT_VIEW_H
     selected: Option<str> = .None
@@ -120,6 +122,7 @@ pub struct State {
     logs: LogView = LogView {}
     page: Page = Page {}
     uses: Map<str, u64> = Map.new<str, u64>()
+    users: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
     form: Form = Form {}
     pull: Option<PullView> = .None
     disk: Option<docker_api.Disk> = .None
@@ -211,6 +214,18 @@ fn State.rebuild(mut s: State) {
 
 fn State.clamped(s: State, scroll: f32, view_h: f32) -> f32 {
     std.f32.max(0.0, std.f32.min(scroll, s.content_h - view_h))
+}
+
+priv fn State.rail_to(mut s: State, start: bool, to: f32, view_h: f32) {
+    if start { s.grab = to }
+    if s.screen.kind() is .Some(_) {
+        s.page.scroll = scroll_by(0.0, to, s.page.rows.len(), THING_H, view_h)
+    } else if s.tab is .Logs {
+        s.logs.wheel(to - s.logs.offset(view_h), view_h)
+    } else {
+        s.view_h = view_h
+        s.scroll = s.clamped(to, view_h)
+    }
 }
 
 priv fn State.row_at(s: State, y: f32) -> u64 {
@@ -457,6 +472,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.view_h = view_h
             s.scroll = s.clamped(s.clamped(s.scroll, view_h) + dy, view_h)
         }
+        .Rail { start, to, view_h } => s.rail_to(start, to, view_h)
         .ToggleTheme => { s.dark = !s.dark; s.theme_shell(); s.outbox.push(.Save(s.prefs())) }
         .UseOwn(own) => s.use_own(own)
         .Power(on) => s.switch_power(on)

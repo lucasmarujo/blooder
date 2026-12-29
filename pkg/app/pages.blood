@@ -19,6 +19,7 @@ fn input(mut v: ui.View<Msg>, key: str, hint: str, value: str, w: ui.Sizing, f: 
             border_w: 1.0
             border: .Some(p.line)
             color: .Some(if value == "" { p.muted } else { p.text })
+            focus_for: v.scope_id().child("field")
         })
         v.field("field", hint, value, ui.FieldSpec { h: .Fixed { pt: CONTROL }, style: st }) { move text => Msg.Typed { field: f, text: move text } }
     }
@@ -75,6 +76,7 @@ fn thing_row(mut v: ui.View<Msg>, ix: u64, at: u64, name_w: f32, s: State, p: Pa
             pad: ui.Insets.xy(10.0, 0.0)
             bg: .Some(if chosen { p.wash(0.09) } else { ui.Color.clear() })
             hover_bg: .Some(p.wash(if chosen { 0.09 } else { 0.045 }))
+            focus_for: v.scope_id().child("line")
         })
         v.row("line", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
             v.on_click(.PickThing(t.name.clone()))
@@ -124,11 +126,12 @@ fn things_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         v.list("things", ui.Box { w: .Fixed { pt: std.f32.max(w - SCROLLBAR_W, 0.0) }, h: .Fill }, at) { mut v =>
             for ix in at.first..at.end { thing_row(mut v, ix, s.page.rows[ix], name_w, s, p) }
         }
-        rail(mut v, scroll, rows.to_f32() * THING_H, view_h, p)
+        rail(mut v, s.grab, scroll, rows.to_f32() * THING_H, view_h, p)
     }
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
         if e.kind is .Wheel { dy, .. } { .Send(.ThingScroll { dy, view_h }) } else { .Pass }
     }
+    v.describe_label("Lista de ${page_title(s)}")
 }
 
 fn remove_warning(s: State) -> str {
@@ -153,10 +156,16 @@ fn thing_detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
         v.col("facts", ui.Box {}) { mut v =>
             match s.screen {
                 .Images => { fact(mut v, "id", "Código", t.sub, p); fact(mut v, "info", "Tamanho", t.info, p) }
-                .Volumes => { fact(mut v, "sub", "Projeto", if t.sub == "" { "Nenhum" } else { t.sub }, p); fact(mut v, "info", "Tipo", t.info, p) }
+                .Volumes => { fact(mut v, "sub", "Projeto", if t.sub == "" { "Nenhum" } else { t.sub }, p); fact(mut v, "info", "Tipo", t.info, p); fact(mut v, "place", "Onde fica", t.place, p) }
                 _ => { fact(mut v, "sub", "Endereços", if t.sub == "" { "Nenhum" } else { t.sub }, p); fact(mut v, "info", "Tipo", t.info, p) }
             }
             fact(mut v, "uses", "Em uso por", uses_text(t), p)
+        }
+        if t.uses > 0u64 {
+            v.col("users", ui.Box { gap: 6.0 }) { mut v =>
+                let names = s.users_of(t)
+                for i in 0..names.len() { label(mut v, "user-$i", fit(mut v, names[i], ui.Font.sized(12.5, ui.FACE_REGULAR), DETAIL_W - 40.0), 12.5, ui.FACE_REGULAR, p.text) }
+            }
         }
         if s.screen is .Images { run_form(mut v, s, p) }
         v.space()
@@ -382,11 +391,12 @@ fn logs_view(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         v.list("lines", ui.Box { w: .Fixed { pt: list_w }, h: .Fill }, at) { mut v =>
             for ix in at.first..at.end { log_row(mut v, ix, s.logs.lines[s.logs.shown[ix]], std.f32.max(list_w - LOG_INSET * 2.0, 40.0), p) }
         }
-        rail(mut v, scroll, rows.to_f32() * LOG_H, view_h, p)
+        rail(mut v, s.grab, scroll, rows.to_f32() * LOG_H, view_h, p)
     }
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
         if e.kind is .Wheel { dy, .. } { .Send(.LogScroll { dy, view_h }) } else { .Pass }
     }
+    v.describe_label("Logs")
 }
 
 fn section(mut v: ui.View<Msg>, key: str, name: str, p: Palette) {

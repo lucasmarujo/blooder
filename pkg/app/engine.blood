@@ -171,7 +171,7 @@ fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, 
 priv fn things(at: transport.Endpoint, kind: docker_api.Kind, quit: std.sync.Atomic<u32>) -> Vec<Thing> needs { docker_api.Io } fails { docker_api.ApiError } {
     let list: Vec<Thing> = match kind {
         .Image => [Thing { id: i.id.clone(), name: i.name.clone(), sub: short(i.id), info: size_text(i.size), uses: 0u64, fixed: false } for i in docker_api.images(at, quit)?]
-        .Volume => [Thing { id: v.name.clone(), name: v.name.clone(), sub: v.project.clone(), info: v.driver.clone(), uses: 0u64, fixed: false } for v in docker_api.volumes(at, quit)?]
+        .Volume => [Thing { id: v.name.clone(), name: v.name.clone(), sub: v.project.clone(), info: v.driver.clone(), uses: 0u64, fixed: false, place: v.mountpoint.clone() } for v in docker_api.volumes(at, quit)?]
         .Network => [Thing { id: n.id.clone(), name: n.name.clone(), sub: n.subnet.clone(), info: n.driver.clone(), uses: 0u64, fixed: n.builtin } for n in docker_api.networks(at, quit)?]
     }
     std.slice.sort_by(mut list, |a, b| std.Ord.cmp(a.name, b.name))

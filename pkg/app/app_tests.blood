@@ -222,3 +222,60 @@ test "every connection state draws" {
         assert w.a11y.node(ui.key("root").child("main").child("notice").child("title")) is .Some(_)
     }
 }
+
+test "tab reaches the menu and enter opens the page" {
+    let s = sample_state(0u64)
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    for _ in 0..3u64 {
+        w.input_with(mut s, .Key { key: .Tab }, draw, step)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    }
+    w.input_with(mut s, .Key { key: .Enter }, draw, step)
+    assert s.screen is .Volumes
+}
+
+test "tab walks through every screen and each stop has a spoken name" {
+    for screen in [Screen.Containers, .Images, .Volumes, .Networks, .Disk, .Settings] {
+        let s = sample_state(0u64)
+        let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+        let sh = ui.FakeShell {}
+        send(mut s, .Go(screen))
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        for _ in 0..60u64 {
+            w.input_with(mut s, .Key { key: .Tab }, draw, step)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            assert w.eph.focus != ui.Id.none()
+            let named = match w.a11y.node(w.eph.focus) { .Some(n) => n.label_len > 0u32, .None => false }
+            assert named
+        }
+    }
+}
+
+test "the scrollbar can be dragged and the page keys move the list" {
+    let s = sample_state(200u64)
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let x = 1180.0 - SCROLLBAR_W / 2.0
+    w.input_with(mut s, .Key { key: .PageDown }, draw, step)
+    assert s.scroll > 100.0 && s.scroll == s.view_h
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: .Home }, draw, step)
+    assert s.scroll == 0.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x, y: 170.0 }, draw, step)
+    assert s.scroll == 0.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x, y: 270.0 }, draw, step)
+    let first = s.scroll
+    assert first > 500.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x, y: 730.0 }, draw, step)
+    assert s.scroll == s.content_h - s.view_h
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x, y: 270.0 }, draw, step)
+    assert s.scroll == first
+    w.input_with(mut s, .Up { x, y: 270.0 }, draw, step)
+}

@@ -145,3 +145,18 @@ test "one stopped container is not plural" {
     assert stopped_text(1u64) == "1 parado"
     assert stopped_text(0u64) == "0 parados"
 }
+
+test "a thing in use says who uses it, up to a limit" {
+    let s = on_page(.Volumes, .Volume, [thing("dados", false), thing("livre", false)])
+    let list: Vec<docker_api.Container> = []
+    for i in 0..10u64 {
+        let c = found("c$i", "", .Running)
+        c.volumes = ["dados"]
+        list.push(move c)
+    }
+    send(mut s, .Loaded(move list))
+    let names = s.users_of(s.page.all[0])
+    assert names.len() == MAX_USERS + 1u64
+    assert names[MAX_USERS] == "e mais 2"
+    assert s.users_of(s.page.all[1]).len() == 0u64
+}
