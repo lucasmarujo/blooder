@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 VERSION=$1
-OUT=$2
+mkdir -p "$2"
+OUT=$(cd "$2" && pwd)
 NSIS=$3
 MUSL=$4
 shift 4
