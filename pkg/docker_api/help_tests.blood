@@ -1,0 +1,22 @@
+namespace docker_api
+
+priv fn command_of(h: Option<Help>) -> str { match h { .Some(found) => found.command.clone(), .None => "" } }
+
+test "each linux family gets its own install command" {
+    assert install_command("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n") == "sudo apt install docker.io"
+    assert install_command("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n") == "sudo zypper install docker"
+    assert install_command("ID=nobara\nID_LIKE=\"rhel centos fedora\"") == "sudo dnf install moby-engine"
+    assert install_command("ID=cachyos\nID_LIKE=arch\n") == "sudo pacman -S docker"
+    assert install_command("ID=alpine") == "sudo apk add docker"
+    assert install_command("") == GUIDE
+}
+
+test "the advice tells missing, stopped and forbidden apart" {
+    let machine = Machine { release: "ID=debian", installed: false, systemd: true }
+    assert command_of(advise(.Missing, machine)) == "sudo apt install docker.io"
+    assert command_of(advise(.Denied, machine)).contains("usermod")
+    assert advise(.Remote, machine) == .None
+    let ready = Machine { release: "", installed: true, systemd: true }
+    assert command_of(advise(.Missing, ready)).contains("systemctl")
+    assert command_of(advise(.Dropped, Machine { release: "", installed: true, systemd: false })).contains("service docker")
+}

@@ -54,6 +54,8 @@ pub enum Msg {
     LogScroll { dy: f32, view_h: f32 }
     LogEnd
     CopyLogs
+    Advice(Option<docker_api.Help>)
+    CopyAdvice
     Things { kind: docker_api.Kind, list: Vec<Thing> }
     PickThing(str)
     ThingScroll { dy: f32, view_h: f32 }
@@ -129,6 +131,8 @@ pub struct State {
     disk_busy: bool = false
     ask_prune: Option<docker_api.Prune> = .None
     clipboard: str = ""
+    advice: Option<docker_api.Help> = .None
+    copied: bool = false
     hidden: bool = false
     ask_down: str = ""
     composing: Vec<str> = []
@@ -512,6 +516,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Logged { id, round, lines } => if s.selected == .Some(id) && round == s.logs.round { s.logs.add(move lines) }
         .LogScroll { dy, view_h } => s.logs.wheel(dy, view_h)
         .LogEnd => s.logs.follow = true
+        .Advice(help) => { if s.advice != help { s.copied = false }; s.advice = move help }
+        .CopyAdvice => if s.advice is .Some(help) { s.clipboard = help.command.clone(); s.copied = true }
         .CopyLogs => { s.clipboard = s.log_text(); s.note = "Logs copiados." }
         .Things { kind, list } => s.show_things(kind, move list)
         .PickThing(name) => s.pick_thing(name)

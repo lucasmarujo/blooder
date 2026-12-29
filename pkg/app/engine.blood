@@ -156,12 +156,13 @@ priv fn connect(h: Hub, look: docker_api.Lookup, mut retry_ms: u64) needs { dock
 fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
     let retry_ms = FIRST_RETRY_MS
     while !h.stopping() {
-        let reason: str = match try connect(h, look, mut retry_ms) {
-            .Ok(_) => "A conexão com o Docker caiu."
-            .Err(e) => e.text()
+        let (reason, help): (str, Option<docker_api.Help>) = match try connect(h, look, mut retry_ms) {
+            .Ok(_) => ("A conexão com o Docker caiu.", .None)
+            .Err(e) => (e.text(), docker_api.help(e))
         }
         if h.stopping() { return }
         h.tell(.Lost(reason))
+        h.tell(.Advice(move help))
         let own = h.uses_own()
         h.nap(retry_ms)
         retry_ms = if own == h.uses_own() { next_retry(retry_ms) } else { FIRST_RETRY_MS }

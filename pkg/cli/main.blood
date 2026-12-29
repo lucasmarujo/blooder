@@ -38,6 +38,26 @@ priv fn answer(command: str, look: docker_api.Lookup) -> str needs { docker_api.
     status_text(docker_api.version(at, quit)?, docker_api.list(at, quit)?)
 }
 
+fn trouble_text(e: docker_api.ApiError, help: Option<docker_api.Help>) -> str {
+    match help {
+        .Some(h) => "${h.title}. ${h.detail}\n\n  ${h.command}\n"
+        .None => e.text()
+    }
+}
+
+priv fn check(look: docker_api.Lookup) -> u8 needs { docker_api.Io, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    match try answer("status", look) {
+        .Ok(text) => {
+            std.sys.Stdio.write_out("$ONLY_WINDOWS\n$text")?
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln(trouble_text(e, docker_api.help(e)))
+            1u8
+        }
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, transport.PipeSys } {
         let args = std.os.args()
@@ -49,8 +69,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             if std.os.target() is .Windows {
                 provide { engine.HostSys } { return motor(args)? }
             } else {
-                std.sys.Stdio.eprintln(ONLY_WINDOWS)
-                return 2u8
+                return check(docker_api.Lookup.from_env())?
             }
         }
         if args[0] != "status" && args[0] != "disk" {
@@ -63,7 +82,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 0u8
             }
             .Err(e) => {
-                std.sys.Stdio.eprintln(e.text())
+                std.sys.Stdio.eprintln(trouble_text(e, docker_api.help(e)))
                 1u8
             }
         }

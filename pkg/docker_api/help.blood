@@ -1,0 +1,56 @@
+namespace docker_api
+
+const DAEMONS: [str; 5] = ["/usr/bin/dockerd", "/usr/local/bin/dockerd", "/usr/sbin/dockerd", "/sbin/dockerd", "/snap/bin/docker"]
+const RELEASE: str = "/etc/os-release"
+const SYSTEMD: str = "/run/systemd/system"
+const GUIDE: str = "https://docs.docker.com/engine/install"
+
+@derive(Copy, Eq, Show) pub enum Cause { Missing, Denied, Dropped, Remote }
+
+@derive(Eq, Show) pub struct Help { pub title: str, pub detail: str, pub command: str }
+
+struct Machine { release: str, installed: bool, systemd: bool }
+
+priv fn field_of(release: str, name: str) -> str {
+    for line in std.text.split(release, "\n") {
+        if (try line.strip_prefix("$name=")) is .Ok(value) { return value.trim().replace("\"", "").lower() }
+    }
+    ""
+}
+
+fn install_command(release: str) -> str {
+    let family = " ${field_of(release, "ID")} ${field_of(release, "ID_LIKE")} "
+    if family.contains(" debian ") || family.contains(" ubuntu ") { return "sudo apt install docker.io" }
+    if family.contains(" fedora ") { return "sudo dnf install moby-engine" }
+    if family.contains(" arch ") { return "sudo pacman -S docker" }
+    if family.contains(" suse ") || family.contains(" opensuse ") { return "sudo zypper install docker" }
+    if family.contains(" alpine ") { return "sudo apk add docker" }
+    GUIDE
+}
+
+fn advise(cause: Cause, m: Machine) -> Option<Help> {
+    if cause is .Remote { return .None }
+    if cause is .Denied {
+        return .Some(Help {
+            title: "Seu usuário não pode usar o Docker"
+            detail: "Rode o comando, saia da conta e entre de novo. Quem entra nesse grupo pode mexer em todo o computador."
+            command: "sudo usermod -aG docker $$USER"
+        })
+    }
+    if !m.installed {
+        return .Some(Help { title: "O Docker não está instalado", detail: "Instale com o comando abaixo. O Blooder conecta sozinho depois.", command: install_command(m.release) })
+    }
+    .Some(Help {
+        title: "O Docker está desligado"
+        detail: "Ligue com o comando abaixo. O Blooder conecta sozinho depois."
+        command: if m.systemd { "sudo systemctl enable --now docker" } else { "sudo service docker start" }
+    })
+}
+
+pub fn help(e: ApiError) -> Option<Help> needs { std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return .None }
+    let cause = if e is .Offline { cause, .. } { cause } else { return .None }
+    let installed = false
+    for path in DAEMONS { if std.sys.Fs.exists(path) ?? false { installed = true } }
+    advise(cause, Machine { release: std.sys.Fs.read_text(RELEASE) ?? "", installed, systemd: std.sys.Fs.exists(SYSTEMD) ?? false })
+}

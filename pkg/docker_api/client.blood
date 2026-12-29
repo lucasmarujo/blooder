@@ -29,9 +29,9 @@ fn head_end(rx: [u8]) -> Option<u64> {
 
 fn offline(kind: std.sys.IoKind) -> ApiError {
     match kind {
-        .NotFound => .Offline { reason: "Não achei o Docker ligado neste computador." }
-        .Denied => .Offline { reason: "Sem permissão para falar com o Docker." }
-        _ => .Offline { reason: "A conexão com o Docker caiu." }
+        .NotFound => .Offline { reason: "Não achei o Docker ligado neste computador.", cause: .Missing }
+        .Denied => .Offline { reason: "Sem permissão para falar com o Docker.", cause: .Denied }
+        _ => .Offline { reason: "A conexão com o Docker caiu.", cause: .Dropped }
     }
 }
 

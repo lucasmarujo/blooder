@@ -408,6 +408,16 @@ fn own_offline(mut v: ui.View<Msg>, s: State, reason: str, p: Palette) {
     }
 }
 
+fn advice(mut v: ui.View<Msg>, help: docker_api.Help, copied: bool, p: Palette) {
+    v.col("advice", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "title", help.title, 16.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "detail", help.detail, 13.0, ui.FACE_REGULAR, p.muted)
+        let st = v.style(ui.Style { bg: .Some(p.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
+        v.row("command", ui.Box { style: st }) { mut v => label(mut v, "text", help.command, 13.0, ui.FACE_MONO, p.text) }
+        text_button(mut v, "copy", if copied { "Copiado" } else { "Copiar" }, p.brand, white(), .Hug, .CopyAdvice)
+    }
+}
+
 fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
     match s.link {
         .Connecting => {
@@ -415,7 +425,7 @@ fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
             true
         }
         .Offline { reason } => {
-            if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p) }
+            if s.advice is .Some(help) { advice(mut v, help, s.copied, p) } else if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p) }
             true
         }
         _ => false

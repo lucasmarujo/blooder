@@ -24,7 +24,7 @@ pub struct Container {
 @derive(Copy, Eq, Show) pub struct Usage { pub cpu_total: u64, pub system_total: u64, pub cpus: u64, pub memory: u64 }
 
 pub enum ApiError {
-    Offline { reason: str }
+    Offline { reason: str, cause: Cause }
     Refused { code: u16, message: str }
     BadReply
     TimedOut
@@ -167,7 +167,7 @@ pub fn Usage.cpu_percent(now: Usage, before: Usage) -> f32 {
 
 pub fn ApiError.text(e: ApiError) -> str {
     match e {
-        .Offline { reason } => reason.clone()
+        .Offline { reason, .. } => reason.clone()
         .Refused { code, message } => if message == "" { "O Docker respondeu com o erro ${code}." } else { message.clone() }
         .BadReply => "O Docker mandou uma resposta que não deu para entender."
         .TimedOut => "O Docker demorou demais para responder."

@@ -15,3 +15,9 @@ test "status counts only active containers as running" {
 test "the engine files are beside the program, not in the current folder" {
     if std.os.target() is .Windows { assert places(r"C:\a b\blooder.exe", "h").shipped.starts_with(r"C:\a b") }
 }
+
+test "a failure shows the command that fixes it" {
+    let e = docker_api.ApiError.Offline { reason: "caiu", cause: .Missing }
+    assert trouble_text(e, .None) == "caiu"
+    assert trouble_text(e, .Some(docker_api.Help { title: "a", detail: "b", command: "sudo c" })).contains("\n  sudo c\n")
+}
