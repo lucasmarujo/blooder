@@ -330,7 +330,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
                 choice(mut v, "docker", "Docker deste computador", !s.own, .UseOwn(false), p)
                 choice(mut v, "own", "Motor do Blooder", s.own, .UseOwn(true), p)
             }
-            link_mark(mut v, s.link, p)
+            link_mark(mut v, s.link, s.own, p)
         }
         if s.can_own && s.own { own_settings(mut v, s, p) }
         cell(mut v, "license-title", "Licença", SETTING_W, p.text)

@@ -28,15 +28,16 @@ priv fn alive(quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io } {
 
 priv fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
 
-priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    if engine.installed()? is .Yes {
-        if engine.has_docker(at.home) { return }
-        for step in [engine.Step.GetCommands, .Context] {
-            say("${step.text()}...")?
-            step.run(at)?
-        }
-        return
+priv fn install_commands(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+    if engine.has_commands(at) { return }
+    for step in [engine.Step.GetCommands, .Context] {
+        say("${step.text()}...")?
+        step.run(at)?
     }
+}
+
+priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+    if engine.installed()? is .Yes { return install_commands(at)? }
     for step in engine.STEPS {
         say("${step.text()}...")?
         step.run(at)?
@@ -45,7 +46,10 @@ priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.
 
 priv fn start(program: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
     let at = places(program, home()?, plugins())
-    if engine.present() && alive(quit) { return say("O motor já está ligado.")? }
+    if engine.present() && alive(quit) {
+        install_commands(at)?
+        return say("O motor já está ligado.")?
+    }
     install(at)?
     say("Ligando o motor...")?
     engine.launch("\"$program\" serve")?
@@ -54,6 +58,13 @@ priv fn start(program: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, e
         if alive(quit) { return say("Motor ligado. Para usar no terminal: docker context use blooder")? }
     }
     fail engine.Trouble { message: "O motor não respondeu. Rode: blooder doctor" }
+}
+
+priv fn compose(program: str, action: docker_api.ComposeAction, project: docker_api.Compose, quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+    if action is .Down && engine.installed()? is .No { fail engine.Trouble { message: "O motor do Blooder não está instalado. Não há nada para derrubar." } }
+    start(program, quit)?
+    let home = home()?
+    docker_api.compose_shown(project, action, docker_api.ComposeTool.pick(engine.own_compose(home), engine.docker_program(home)), engine.endpoint())?
 }
 
 priv fn stop() needs { engine.HostSys, std.sys.Clock, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
@@ -81,7 +92,7 @@ priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, engine.H
     say(check_line(up, "Motor ligado", "Rode: blooder start"))?
     let answers = up && alive(quit)
     say(check_line(answers, "Motor respondendo", "Veja as últimas linhas do motor aqui embaixo."))?
-    say(check_line(engine.has_docker(home()?), "Comando docker", "Rode: blooder start"))?
+    say(check_line(engine.has_commands(places("", home()?, plugins())), "Comandos do Blooder", "Rode: blooder start"))?
     if up && !answers { say(engine.last_words()?)? }
     if have is .Yes && up && answers { 0u8 } else { 1u8 }
 }
@@ -98,6 +109,10 @@ priv fn obey(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sy
     let quit = std.sync.Atomic.new<u32>(0u32)
     if args[0] == "serve" { return if engine.keep_serving(home()?, args.len() == 2u64)? { 0u8 } else { 1u8 } }
     if args[0] == "doctor" { return doctor(quit)? }
+    if compose_action(args[0]) is .Some(action) {
+        let project = project_at(if args.len() == 2u64 { args[1].clone() } else { "" })?
+        return if compose(engine.program()?, action, project, quit)? { 0u8 } else { 1u8 }
+    }
     if args[0] == "start" { start(engine.program()?, quit)? } else if args[0] == "stop" { stop()? } else { remove(if args.len() == 2u64 { args[1].clone() } else { "" })? }
     0u8
 }

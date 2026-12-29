@@ -6,12 +6,18 @@ O Blooder é grátis para instalar e usar. Não pode copiar, redistribuir, modif
 
 1. Baixe `Blooder-0.1.0-windows-x64.exe` e abra.
 2. Se aparecer o aviso azul do Windows, veja [O aviso do Windows](#o-aviso-do-windows).
-3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB, e mais 151 MB se o computador não tiver o comando `docker`.
+3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB do motor e até 151 MB dos comandos do Blooder (`docker` e Compose).
 4. Abra um terminal novo e rode:
 
 ```sh
 docker context use blooder
 docker run hello-world
+```
+
+Para ligar um projeto Compose no motor do Blooder:
+
+```sh
+blooder up caminho/do/compose.yaml
 ```
 
 Já usa o Docker Desktop? Não precisa trocar nada. O Blooder mostra os containers dele, e os dois motores vivem separados.
@@ -73,7 +79,9 @@ sha256sum -c SHA256SUMS-linux.txt
 
 | Comando | O que faz |
 |---|---|
-| `blooder status` | Diz se o Docker está ligado |
+| `blooder up [arquivo ou pasta]` | Liga um projeto Compose. No Windows, usa sempre o motor do Blooder e instala se precisar |
+| `blooder down [arquivo ou pasta]` | Derruba o projeto e guarda os volumes |
+| `blooder status` | Diz qual motor está ligado |
 | `blooder disk` | Mostra o espaço usado |
 | `blooder start` | Instala, se precisar, e liga o motor (Windows) |
 | `blooder stop` | Desliga o motor (Windows) |

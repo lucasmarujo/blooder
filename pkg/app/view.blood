@@ -4,6 +4,7 @@ const SIDE_W: f32 = 212.0
 const DETAIL_W: f32 = 340.0
 const HEADER_H: f32 = 128.0
 const COLUMNS_H: f32 = 32.0
+const TITLES_H: f32 = 48.0
 const STATUS_W: f32 = 120.0
 const CPU_W: f32 = 72.0
 const MEMORY_W: f32 = 84.0
@@ -106,12 +107,13 @@ fn nav(mut v: ui.View<Msg>, key: str, name: str, i: Icon, count: str, screen: Sc
     }
 }
 
-fn link_mark(mut v: ui.View<Msg>, link: Link, p: Palette) {
+fn link_mark(mut v: ui.View<Msg>, link: Link, own: bool, p: Palette) {
+    let engine = if own { "Blooder" } else { "Docker" }
     let (text, ink): (str, ui.Color) = match link {
         .Demo => ("Dados de exemplo", p.warn)
         .Connecting => ("Conectando…", p.muted)
-        .Online => ("Docker ligado", p.ok)
-        .Offline { .. } => ("Sem Docker", p.danger)
+        .Online => ("Motor: $engine", p.ok)
+        .Offline { .. } => ("$engine desligado", p.danger)
     }
     let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ink) })
     v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
@@ -137,7 +139,7 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: Palette) {
         nav(mut v, "settings", "Ajustes", .Settings, "", .Settings, s, p)
         let foot = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 0.0 } })
         v.row("foot", ui.Box { gap: 8.0, align: .Center, style: foot }) { mut v =>
-            link_mark(mut v, s.link, p)
+            link_mark(mut v, s.link, s.own, p)
             v.space()
             let (name, i): (str, Icon) = if s.dark { ("Usar tema claro", .Sun) } else { ("Usar tema escuro", .Moon) }
             icon_button(mut v, "theme", name, i, p.muted, p, .ToggleTheme)
@@ -220,14 +222,26 @@ fn Columns.fit(w: f32) -> Columns {
     Columns { name: std.f32.max(base, 80.0), cpu: false, ports: false }
 }
 
-fn column_titles(mut v: ui.View<Msg>, cols: Columns, p: Palette) {
-    let st = v.style(ui.Style { pad: ui.Insets.xy(PAD + 10.0, 0.0) })
-    v.row("columns", ui.Box { h: .Fixed { pt: COLUMNS_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
+fn total_title(mut v: ui.View<Msg>, key: str, title: str, total: str, w: f32, p: Palette) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, gap: 1.0 }) { mut v =>
+        cell(mut v, "title", title, w, p.muted)
+        label(mut v, "total", total, 12.5, ui.FACE_SEMIBOLD, p.text)
+        v.describe_label("$title de todos os containers: $total")
+    }
+}
+
+fn column_titles(mut v: ui.View<Msg>, cols: Columns, total: Option<Sample>, p: Palette) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 10.0, top: 6.0, right: PAD + 10.0, bottom: 0.0 } })
+    v.row("columns", ui.Box { h: .Fixed { pt: TITLES_H }, gap: 12.0, align: .Start, style: st }) { mut v =>
         cell(mut v, "name", "Nome", cols.name, p.muted)
         cell(mut v, "status", "Estado", STATUS_W, p.muted)
         if cols.cpu {
-            cell(mut v, "cpu", "CPU", CPU_W, p.muted)
-            cell(mut v, "memory", "Memória", MEMORY_W, p.muted)
+            let (cpu, memory): (str, str) = match total {
+                .Some(sum) => (percent(sum.cpu), megabytes(sum.memory_mb))
+                .None => ("…", "…")
+            }
+            total_title(mut v, "cpu", "CPU", cpu, CPU_W, p)
+            total_title(mut v, "memory", "Memória", memory, MEMORY_W, p)
         }
         if cols.ports { cell(mut v, "ports", "Portas", PORTS_W, p.muted) }
     }
@@ -398,7 +412,7 @@ fn power_button(mut v: ui.View<Msg>, s: State, p: Palette) {
 }
 
 fn own_offline(mut v: ui.View<Msg>, s: State, reason: str, p: Palette) {
-    let (title, detail): (str, str) = if s.power is .Starting { ("Ligando o motor…", "Na primeira vez ele baixa 83 MB. Depois leva uns 3 segundos.") } else if !s.own { ("Não consegui falar com o Docker", "${reason} Vou continuar tentando.") } else if s.alert != "" { ("O motor não ligou", s.alert.clone()) } else { ("O motor está desligado", "Seus containers e dados continuam guardados.") }
+    let (title, detail): (str, str) = if s.power is .Starting { ("Ligando o motor…", "Na primeira vez ele baixa até 234 MB. Depois leva uns 3 segundos.") } else if !s.own { ("Não consegui falar com o Docker", "${reason} Vou continuar tentando.") } else if s.alert != "" { ("O motor não ligou", s.alert.clone()) } else { ("O motor está desligado", "Seus containers e dados continuam guardados.") }
     v.col("own-notice", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
         label(mut v, "title", title, 16.0, ui.FACE_SEMIBOLD, p.text)
         label(mut v, "detail", detail, 13.0, ui.FACE_REGULAR, p.muted)
@@ -437,7 +451,7 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     if offline(mut v, s, p) { return }
     banner(mut v, s, w, p)
     let cols = Columns.fit(w)
-    column_titles(mut v, cols, p)
+    column_titles(mut v, cols, s.total(), p)
     if s.containers.len() == 0u64 {
         notice(mut v, "Nenhum container ainda", "Quando você criar um, ele aparece aqui sozinho.", p)
         return
@@ -446,7 +460,7 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         notice(mut v, "Nada por aqui", "Nenhum container combina com a busca e o filtro.", p)
         return
     }
-    let view_h = std.f32.max(0.0, v.height() - HEADER_H - COLUMNS_H - 1.0 - s.banner_h())
+    let view_h = std.f32.max(0.0, v.height() - HEADER_H - TITLES_H - 1.0 - s.banner_h())
     let at = s.window(view_h)
     v.row("body", ui.Box { h: .Fixed { pt: view_h } }) { mut v =>
         v.list("rows", ui.Box { w: .Fixed { pt: std.f32.max(w - SCROLLBAR_W, 0.0) }, h: .Fill }, at) { mut v =>

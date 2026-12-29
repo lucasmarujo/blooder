@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$app, [int]$vezes = 10, [int]$parado = 20)
 $criada = @(); $lista = @()
 for ($i = 0; $i -lt $vezes; $i++) {
     $a = Abrir-App $app
-    while (![Janela]::TemTexto($a.Janela, 246, 208, 150, 24) -and $a.Relogio.ElapsedMilliseconds -lt 10000) { }
+    while (![Janela]::TemTexto($a.Janela, 246, 224, 150, 24) -and $a.Relogio.ElapsedMilliseconds -lt 10000) { }
     $criada += $a.Criada; $lista += $a.Relogio.ElapsedMilliseconds
     if ($i -lt $vezes - 1) { Fechar-App $a.Processo; Start-Sleep -Milliseconds 700 }
 }

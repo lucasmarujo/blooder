@@ -2,11 +2,11 @@ namespace docker_api
 
 test "compose names and files are never read as options" {
     let c = Compose { name: "--help", files: "/a/compose.yaml,/b/x y.yaml", folder: "/a" }
-    assert compose_args(c, .Up, "") == ["compose", "--project-name=--help", "--file=/a/compose.yaml", "--file=/b/x y.yaml", "up", "--detach"]
+    assert compose_args(c, .Up, false, "") == ["compose", "--project-name=--help", "--file=/a/compose.yaml", "--file=/b/x y.yaml", "up", "--detach"]
 }
 
 test "compose down never asks to delete volumes" {
-    let args = compose_args(Compose { name: "loja", files: "", folder: "" }, .Down, "")
+    let args = compose_args(Compose { name: "loja", files: "", folder: "" }, .Down, false, "")
     assert args == ["compose", "--project-name=loja", "down"]
 }
 
@@ -16,6 +16,16 @@ test "the compose error is its last real line" {
 }
 
 test "another engine is named before the command" {
-    let args = compose_args(Compose { name: "a", files: "", folder: "" }, .Stop, "npipe:////./pipe/x")
+    let args = compose_args(Compose { name: "a", files: "", folder: "" }, .Stop, false, "npipe:////./pipe/x")
     assert args == ["--host=npipe:////./pipe/x", "compose", "--project-name=a", "stop"]
+}
+
+test "compose on its own is never told to be compose" {
+    let args = compose_args(Compose { name: "", files: "a.yaml", folder: "" }, .Up, true, "npipe:////./pipe/x")
+    assert args == ["--host=npipe:////./pipe/x", "--file=a.yaml", "up", "--detach"]
+}
+
+test "our own compose wins over the docker command" {
+    assert ComposeTool.pick(.Some("c"), "d").alone && ComposeTool.pick(.Some("c"), "d").program == "c"
+    assert !ComposeTool.pick(.None, "d").alone && ComposeTool.pick(.None, "d").program == "d"
 }

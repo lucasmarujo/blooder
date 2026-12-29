@@ -1,6 +1,6 @@
 namespace cli
 
-const USAGE: str = "uso: blooder <comando>\n\n  status  mostra se o Docker está ligado\n  disk    mostra o espaço usado\n  start   instala, se precisar, e liga o motor do Blooder\n  stop    desliga o motor do Blooder\n  doctor  procura problemas\n  remove  apaga o motor do Blooder e tudo que está dentro dele\n"
+const USAGE: str = "uso: blooder <comando>\n\n  up      liga um projeto Compose: blooder up [arquivo ou pasta]\n  down    derruba um projeto Compose e guarda os volumes: blooder down [arquivo ou pasta]\n  status  mostra qual motor está ligado\n  disk    mostra o espaço usado\n  start   instala, se precisar, e liga o motor do Blooder\n  stop    desliga o motor do Blooder\n  doctor  procura problemas\n  remove  apaga o motor do Blooder e tudo que está dentro dele\n"
 const KB: u64 = 1024u64
 const UNITS: [str; 4] = ["KB", "MB", "GB", "TB"]
 
@@ -13,12 +13,43 @@ fn size(bytes: u64) -> str {
     "${tenths / 10u64},${tenths % 10u64} ${UNITS[unit]}"
 }
 
+fn compose_action(word: str) -> Option<docker_api.ComposeAction> {
+    if word == "up" { return .Some(.Up) }
+    if word == "down" { return .Some(.Down) }
+    .None
+}
+
+fn project_at(path: str) -> docker_api.Compose needs { std.sys.Fs } fails { engine.Trouble } {
+    if path == "" { return docker_api.Compose { name: "", files: "", folder: "" } }
+    match try std.sys.Fs.stat(path) {
+        .Ok(found) => if found.kind == std.sys.FileKind.Dir { docker_api.Compose { name: "", files: "", folder: path.clone() } } else { docker_api.Compose { name: "", files: path.clone(), folder: "" } }
+        .Err(_) => fail engine.Trouble { message: "Não achei $path." }
+    }
+}
+
+priv fn system_compose(action: docker_api.ComposeAction, path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try { if docker_api.compose_shown(project_at(path)?, action, docker_api.ComposeTool.pick(engine.own_compose(""), engine.docker_program("")), "")? { 0u8 } else { 1u8 } } catch {
+        engine.Trouble { message } => {
+            std.sys.Stdio.eprintln(message)
+            1u8
+        }
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Não consegui abrir o programa docker.")
+            1u8
+        }
+    }
+}
+
+fn takes_word(command: str) -> bool { command == "remove" || command == "serve" || compose_action(command) is .Some(_) }
+
+fn engine_title(at: transport.Endpoint) -> str { if at is .Pipe { path } && path == engine.PIPE { "Motor do Blooder ligado" } else { "Docker deste computador ligado" } }
+
 fn stopped_text(count: u64) -> str { if count == 1u64 { "1 parado" } else { "$count parados" } }
 
-fn status_text(v: docker_api.Version, list: Vec<docker_api.Container>) -> str {
+fn status_text(title: str, v: docker_api.Version, list: Vec<docker_api.Container>) -> str {
     let running = 0u64
     for c in list { if c.status.is_active() { running += 1u64 } }
-    "Docker ligado\nmotor: ${v.engine}\nAPI: ${v.api}\nsistema: ${v.system}\ncontainers: $running rodando, ${stopped_text(list.len() - running)}\n"
+    "$title\nmotor: ${v.engine}\nAPI: ${v.api}\nsistema: ${v.system}\ncontainers: $running rodando, ${stopped_text(list.len() - running)}\n"
 }
 
 priv fn disk_line(name: str, d: docker_api.DiskUse) -> str { "$name: ${d.count}, ${size(d.total)}, dá para liberar ${size(d.free)}\n" }
@@ -35,7 +66,7 @@ priv fn answer(command: str, look: docker_api.Lookup) -> str needs { docker_api.
     let quit = std.sync.Atomic.new<u32>(0u32)
     let at = docker_api.locate(look)?
     if command == "disk" { return disk_text(docker_api.disk(at, quit)?) }
-    status_text(docker_api.version(at, quit)?, docker_api.list(at, quit)?)
+    status_text(engine_title(at), docker_api.version(at, quit)?, docker_api.list(at, quit)?)
 }
 
 fn trouble_text(e: docker_api.ApiError, help: Option<docker_api.Help>) -> str {
@@ -61,13 +92,15 @@ priv fn check(look: docker_api.Lookup) -> u8 needs { docker_api.Io, std.sys.Fs, 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, transport.PipeSys } {
         let args = std.os.args()
-        if args.len() == 0u64 || args.len() > 2u64 || (args.len() == 2u64 && args[0] != "remove" && args[0] != "serve") {
+        if args.len() == 0u64 || args.len() > 2u64 || (args.len() == 2u64 && !takes_word(args[0])) {
             std.sys.Stdio.write_out(USAGE)?
             return 2u8
         }
-        if args[0] == "serve" || args[0] == "start" || args[0] == "stop" || args[0] == "doctor" || args[0] == "remove" {
+        if args[0] == "serve" || args[0] == "start" || args[0] == "stop" || args[0] == "doctor" || args[0] == "remove" || compose_action(args[0]) is .Some(_) {
             if std.os.target() is .Windows {
                 provide { engine.HostSys } { return motor(args)? }
+            } else if compose_action(args[0]) is .Some(action) {
+                return system_compose(action, if args.len() == 2u64 { args[1].clone() } else { "" })
             } else {
                 return check(docker_api.Lookup.from_env())?
             }
