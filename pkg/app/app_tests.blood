@@ -194,6 +194,10 @@ test "only visible running containers are measured" {
     for i in 0..5000 { many.push(found("id-${i}", "loja", .Running)) }
     send(mut s, .Loaded(move many))
     assert s.watched().len() > 0u64 && s.watched().len() <= 18u64
+    s.hidden = true
+    assert s.watched().len() == 0u64
+    s.hidden = false
+    assert s.watched().len() > 0u64
     send(mut s, .Go(.Images))
     assert s.watched().len() == 0u64
 }

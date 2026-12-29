@@ -1,7 +1,7 @@
 namespace engine
 
 pub const DISTRO: str = "blooder"
-pub const VERSION: str = "29.10.2-4"
+pub const VERSION: str = "29.10.2-5"
 const ROOT_FILE: str = "alpine-minirootfs-3.25.1-x86_64.tar.gz"
 const ROOT_URL: str = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 const ROOT_SUM: str = "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53"

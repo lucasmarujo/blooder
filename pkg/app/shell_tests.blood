@@ -72,6 +72,7 @@ test "the terminal draws and takes the keyboard" {
     let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.node(shell_id()) is .Some(_)
     s.shell.keys.clear()
     w.input_with(mut s, .Down { x: 400.0, y: 300.0 }, draw, step)
     w.input_with(mut s, .Up { x: 400.0, y: 300.0 }, draw, step)

@@ -14,9 +14,13 @@ echo "$MEMORY" >"$GROUP/memory.max"
 echo "$CPU" >"$GROUP/cpu.max"
 rm -f "$SOCK" /var/run/docker.pid /var/run/docker/containerd/containerd.pid
 [ -f "$LOG/dockerd.log" ] && mv "$LOG/dockerd.log" "$LOG/dockerd.old.log"
+WINDOWS=
+if [ "$(wslinfo --networking-mode 2>/dev/null)" = nat ]; then
+  WINDOWS=$(ip route show default | cut -d" " -f3 | head -n 1)
+fi
 (
   dockerd --host "unix://$SOCK" --cgroup-parent /blooder --exec-opt native.cgroupdriver=cgroupfs \
-    --log-opt max-size=10m --log-opt max-file=3 </dev/null >"$LOG/dockerd.log" 2>&1 9>&-
+    --log-opt max-size=10m --log-opt max-file=3 ${WINDOWS:+--host-gateway-ip "$WINDOWS"} </dev/null >"$LOG/dockerd.log" 2>&1 9>&-
   pkill -x blooder-agent
 ) &
 blooder-agent "$IDLE" 9>&-

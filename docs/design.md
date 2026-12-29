@@ -33,9 +33,14 @@ As cores dos dois temas ficam em `pkg/app/theme.blood`.
 
 | Tecla | Ação |
 |---|---|
+| `Tab` e `Shift+Tab` | Andar pelos botões |
+| `Enter` ou espaço | Apertar o botão |
 | `Ctrl+F` ou `Cmd+F` | Buscar |
-| Setas para cima e para baixo | Trocar de container |
+| Setas para cima e para baixo | Trocar de item |
+| `Page Up`, `Page Down`, `Home`, `End` | Rolar a lista |
 | `Esc` | Cancelar a pergunta ou fechar os detalhes |
+
+Tudo que dá para apertar tem nome para o leitor de tela. Um teste automático falha se aparecer um botão sem nome.
 
 ## Referências
 
@@ -63,17 +68,7 @@ A licença do Lucide está em `pkg/app/licenses/LUCIDE.txt` e precisa ir junto c
 
 ## Medições
 
-Windows 11, placa Intel, mediana de 3 aberturas, com dados de exemplo.
-
-| Containers | Memória privada | Abrir a janela |
-|---|---|---|
-| 50 | 79 MB | 685 ms |
-| 1.000 | 79 MB | 712 ms |
-| 10.000 | 81 MB | 709 ms |
-
-Com o Docker ligado e 91 containers: 85 MB, 797 ms para abrir (mediana de 6) e 0,3% de um núcleo com a tela parada.
-
-A meta de 100 MB foi atingida. A de 500 ms para abrir, não.
+Em [medicoes.md](medicoes.md).
 
 ## Dados
 
@@ -83,12 +78,11 @@ A meta de 100 MB foi atingida. A de 500 ms para abrir, não.
 - Remover só aparece com o container parado, pede confirmação, não força e não apaga volumes.
 - Sem Docker, o app tenta de novo sozinho, com espera de 1 a 15 segundos.
 - O app só aceita Docker local. Endereços `tcp://` e `ssh://` são recusados.
+- Com a janela minimizada, as medições param.
+- O tema escolhido fica guardado.
 - `app demo 1000` abre com dados de exemplo e mais 1.000 containers inventados.
 
 ## Falta
 
-- Logs, terminal, imagens, volumes, redes e ajustes.
-- Arrastar a barra de rolagem.
-- Guardar o tema escolhido.
-- Parar as medições com a janela minimizada.
-- Testar com leitor de tela.
+- Ouvir o app inteiro com um leitor de tela de verdade. Hoje só os nomes são conferidos.
+- Interface em inglês, se for decidido.

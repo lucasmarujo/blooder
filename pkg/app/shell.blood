@@ -1,6 +1,7 @@
 namespace app
 
 const SHELL_LINES: u64 = 2000u64
+const SHELL_INSET: f32 = 14.0
 const SHELL_FONT: f32 = 13.0
 const MAX_KEYS: u64 = 1048576u64
 const MIN_WAKE_NS: u64 = 10000000u64
@@ -23,7 +24,7 @@ struct ShellView {
     wheel: f32 = 0.0
 }
 
-fn shell_id() -> ui.Id { ui.key("root").child("main").child("terminal") }
+fn shell_id() -> ui.Id { ui.key("root").child("main").child("inset").child("terminal") }
 
 fn theme_kind(dark: bool) -> ui.terminal.ThemeKind { if dark { .Dark } else { .Light } }
 
@@ -38,7 +39,7 @@ fn State.theme_shell(mut s: State) {
 }
 
 fn State.shell_area(s: State, w: f32, h: f32) -> ui.Size {
-    ui.Size { w: std.f32.max(w - SIDE_W - DETAIL_W, 0.0), h: std.f32.max(h - HEADER_H - s.banner_h(), 0.0) }
+    ui.Size { w: std.f32.max(w - SIDE_W - DETAIL_W - SHELL_INSET, 0.0), h: std.f32.max(h - HEADER_H - s.banner_h(), 0.0) }
 }
 
 fn State.open_shell(mut s: State, mut cmds: ui.Cmds<Msg>) {
@@ -231,9 +232,12 @@ fn shell_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
         }
         return
     }
-    v.stack("terminal", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: std.f32.max(v.height() - HEADER_H - s.banner_h(), 0.0) } }) { mut v => ui.terminal.view_pane(s.shell.panes[0], mut v) }
-    v.on_input { move e =>
-        if e.kind is .Mods || e.kind is .KeyUp { .. } || e.kind is .Leave { .Pass } else { .Send(.ShellEvent(move e)) }
+    let inset = v.style(ui.Style { pad: ui.Insets { left: SHELL_INSET, top: 0.0, right: 0.0, bottom: 0.0 } })
+    v.row("inset", ui.Box { w: .Fill, style: inset }) { mut v =>
+        v.stack("terminal", ui.Box { w: .Fixed { pt: std.f32.max(w - SHELL_INSET, 0.0) }, h: .Fixed { pt: std.f32.max(v.height() - HEADER_H - s.banner_h(), 0.0) } }) { mut v => ui.terminal.view_pane(s.shell.panes[0], mut v) }
+        v.on_input { move e =>
+            if e.kind is .Mods || e.kind is .KeyUp { .. } || e.kind is .Leave { .Pass } else { .Send(.ShellEvent(move e)) }
+        }
+        v.describe_label("Terminal")
     }
-    v.describe_label("Terminal")
 }

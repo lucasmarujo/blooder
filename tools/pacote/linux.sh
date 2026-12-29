@@ -42,7 +42,7 @@ patchelf --set-rpath '$ORIGIN' "$APP/blooder-app"
 install -Dm644 "$SOURCE/tools/pacote/blooder.desktop" "$ROOT/usr/share/applications/blooder.desktop"
 install -Dm644 "$SOURCE/tools/pacote/blooder.png" "$ROOT/usr/share/icons/hicolor/256x256/apps/blooder.png"
 install -Dm644 "$SOURCE/LICENSE" "$ROOT/usr/share/doc/blooder/copyright"
-install -Dm644 "$SOURCE/pkg/app/licenses/LUCIDE.txt" "$ROOT/usr/share/doc/blooder/LUCIDE.txt"
+install -Dm644 -t "$ROOT/usr/share/doc/blooder/licencas" "$SOURCE"/pkg/app/licenses/*
 
 mkdir -p /tmp/shlib/debian
 touch /tmp/shlib/debian/control
@@ -67,7 +67,8 @@ dpkg-deb --root-owner-group --build "$ROOT" "$OUT/blooder_${VERSION}_amd64.deb" 
 
 TAR=blooder-$VERSION-linux-x86_64
 mkdir -p "/tmp/$TAR"
-cp "$APP/blooder-app" "$APP/libwgpu_native.so" "$ROOT/usr/bin/blooder" "$SOURCE/LICENSE" "$SOURCE/tools/pacote/blooder.png" "$SOURCE/pkg/app/licenses/LUCIDE.txt" "/tmp/$TAR/"
+cp "$APP/blooder-app" "$APP/libwgpu_native.so" "$ROOT/usr/bin/blooder" "$SOURCE/LICENSE" "$SOURCE/tools/pacote/blooder.png" "/tmp/$TAR/"
+cp -r "$SOURCE/pkg/app/licenses" "/tmp/$TAR/licencas"
 tar czf "$OUT/$TAR.tar.gz" --owner=0 --group=0 -C /tmp "$TAR"
 cd "$OUT"
 sha256sum "blooder_${VERSION}_amd64.deb" "$TAR.tar.gz" > SHA256SUMS-linux.txt
