@@ -7,7 +7,7 @@ Medido em 28/12/2026 num Windows 11 com Intel Core 7 150U, 32 GB de memória e p
 | Medida | Meta | Resultado |
 |---|---|---|
 | Abrir até a lista aparecer, 1 container | 500 ms | **160 ms** |
-| Abrir até a lista aparecer, 90 containers | 500 ms | **469 ms**, pior caso 846 ms |
+| Abrir até a lista aparecer, 90 containers | 500 ms | **469 ms** na mediana. **Pior caso: 846 ms, acima da meta** |
 | Memória do app, 90 containers | 100 MB | **96 MB** |
 | Processador com a janela parada | perto de 0% | **0,23% de um núcleo** |
 | Log com 12 mil linhas por segundo | fluido, memória estável | **resposta em até 1,3 ms, 99 MB** |
@@ -15,7 +15,7 @@ Medido em 28/12/2026 num Windows 11 com Intel Core 7 150U, 32 GB de memória e p
 | Ligar o motor | menor que o Docker Desktop | **2,1 a 2,6 s**; o Docker Desktop não foi medido |
 | Pasta compartilhada | igual ao Docker Desktop | **empate** |
 
-Abrir é a mediana de 10 vezes, com o motor ligado. O relógio para quando o texto da lista está desenhado na janela.
+Abrir é a mediana de 10 vezes, com o motor ligado. O relógio para quando o texto da lista está desenhado na janela. Com 90 containers, a meta de 0,5 s vale para a mediana, mas não para todas as vezes: a pior levou 0,85 s.
 
 ## Memória parada
 
@@ -49,7 +49,19 @@ Uma hora trocando de tela a cada 5 segundos, com uns 640 containers criados e ap
 | Memória | 94,1 MB | 95,6 MB | 95,6 MB |
 | Handles do Windows | 301 | 327 | 329 |
 
-O processador somou 10,5 segundos em 60 minutos. O teste de 24 horas ainda não foi feito.
+O processador somou 10,5 segundos em 60 minutos. Uma hora não prova que aguenta dias.
+
+## Não testado
+
+| Caso | Por quê |
+|---|---|
+| Suspender o computador com o motor ligado | Interromperia o computador em uso |
+| Trocar de Wi-Fi com o motor ligado | Interromperia o computador em uso |
+| Tempo de partida do Docker Desktop | Exige reiniciar o Docker Desktop, que estava em uso |
+| 24 horas ligado | Só foi feita 1 hora |
+| Linux com placa de vídeo real | Só foi testado em containers, com Vulkan por software |
+
+Não há resultado para esses casos, nem bom nem ruim.
 
 ## Como repetir
 

@@ -72,7 +72,7 @@ Serve para comandos, logs e terminal. Como abrir um processo custa 152 ms, o age
 
 ## Falta para fechar a fase
 
-- [ ] Num Mac com Apple Silicon e macOS 15 ou mais novo: janela, socket Unix e máquina virtual.
+- O macOS saiu desta fase e virou a [fase 6](planejamento.md#fase-6-macos-futura).
 - [ ] Janela no Linux num computador real, com placa de vídeo e Wayland.
 - [ ] Tempo de partida do Docker Desktop.
 

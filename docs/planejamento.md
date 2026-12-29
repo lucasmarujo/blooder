@@ -4,7 +4,7 @@ Base: Blood 0.0.26, consultado em 28/12/2026. Os itens marcados com **(provar)**
 
 ## 1. Objetivo
 
-Um app de desktop para rodar e controlar containers Docker no Windows, no macOS e no Linux, escrito em Blood e mais leve que o Docker Desktop.
+Um app de desktop para rodar e controlar containers Docker, escrito em Blood e mais leve que o Docker Desktop. A versão 0.1 é para Windows e Linux. O macOS fica para a [fase 6](#fase-6-macos-futura).
 
 ### O que "melhor que o Docker Desktop" quer dizer
 
@@ -166,17 +166,13 @@ Cada medição registra máquina, sistema, versões, número de repetições e m
 Resultados em [`fase-0.md`](fase-0.md).
 
 - [x] Instalar o Blood 0.0.26 no Windows e no Linux.
-- [ ] Instalar o Blood 0.0.26 no macOS.
 - [x] Criar `workspace.blood`, com arquivos em LF e `.blood/` fora do Git.
 - [x] Abrir uma janela do `ui` com uma lista de 1.000 linhas no Windows.
 - [x] Abrir a mesma janela no Linux.
-- [ ] Abrir a mesma janela no macOS.
 - [x] Chamar `/_ping` por socket Unix no Linux.
-- [ ] Chamar `/_ping` por socket Unix no macOS.
 - [x] Chamar `/_ping` por named pipe no Windows, pela FFI.
 - [x] Ler `/events` em fluxo e cancelar sem vazar conexão.
 - [x] Abrir um `exec` interativo.
-- [ ] Ligar uma máquina virtual mínima no macOS a partir do Blood.
 - [x] Medir o canal `wsl.exe` com vários fluxos ao mesmo tempo.
 - [ ] Medir o Docker Desktop: memória anotada, falta o tempo de partida.
 
@@ -206,12 +202,11 @@ Resultados em [`fase-0.md`](fase-0.md).
 
 - [x] Linux: detectar, ligar e diagnosticar.
 - [x] Windows: distribuição WSL2, agente e named pipe.
-- [ ] macOS: máquina virtual, agente, virtiofs e socket.
 - [x] Portas, DNS e acesso ao Windows por `host.docker.internal`, com prova em `tools/motor.sh`.
 - [ ] Suspender o computador e trocar de rede com o motor ligado.
 - [x] `blooder doctor`.
 
-**Pronto quando:** `docker run`, `docker build` e `docker compose up` funcionam nos três sistemas sem o Docker Desktop.
+**Pronto quando:** `docker run`, `docker build` e `docker compose up` funcionam no Windows e no Linux sem o Docker Desktop.
 
 ### Fase 4: desempenho
 
@@ -228,12 +223,30 @@ Resultados em [`fase-0.md`](fase-0.md).
 
 - [x] Instalador no Windows.
 - [x] `.tar.gz` e `.deb` no Linux.
-- [ ] Assinatura do instalador do Windows.
-- [ ] `.dmg` assinado e notarizado no macOS.
+- [ ] Assinatura do instalador do Windows. Pendente: exige comprar um certificado. Até lá, o aviso do Windows está explicado em [`instalar.md`](instalar.md#o-aviso-do-windows).
 - [x] Desinstalar sem deixar restos e sem apagar dados em silêncio.
 - [x] SHA-256 de cada arquivo e guia de instalação.
 
 **Pronto quando:** uma pessoa de fora instala e roda `hello-world` só com o guia.
+
+### Fase 6: macOS (futura)
+
+Fora da versão 0.1, que é só para Windows e Linux. Nada do macOS foi testado.
+
+O que exige:
+
+- Um Mac com Apple Silicon e macOS 15 ou mais novo.
+- Conta paga de desenvolvedor Apple, para assinar e notarizar.
+
+O que fazer:
+
+- [ ] Instalar o Blood no macOS e abrir a janela.
+- [ ] Chamar `/_ping` por socket Unix.
+- [ ] Ligar uma máquina virtual mínima a partir do Blood.
+- [ ] Motor: máquina virtual, agente, virtiofs e socket.
+- [ ] `.dmg` assinado e notarizado.
+
+**Pronto quando:** `docker run`, `docker build` e `docker compose up` funcionam no Mac sem o Docker Desktop, e uma pessoa de fora instala só com o guia.
 
 ## 9. Testes
 
@@ -266,11 +279,10 @@ Resultados em [`fase-0.md`](fase-0.md).
 
 ## 12. Em aberto
 
-- [x] Licença do repositório: proprietária, todos os direitos reservados. Ver [`LICENSE`](../LICENSE).
+- [x] Licença: proprietária, grátis para instalar e usar, sem copiar, redistribuir, modificar nem vender. Ver [`LICENSE`](../LICENSE).
 - [ ] Conta de desenvolvedor Apple usada para assinar o app.
 - [ ] Certificado de assinatura no Windows.
 - [ ] Idioma da interface: português, inglês ou os dois.
-- [ ] Termo de uso para quem instala. A licença atual proíbe até usar o app.
 
 ## Fontes
 

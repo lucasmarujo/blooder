@@ -313,6 +313,8 @@ fn own_settings(mut v: ui.View<Msg>, s: State, p: Palette) {
     label(mut v, "sleep-note", "Dormindo, o motor devolve a memória. Ele só dorme sem containers rodando e acorda sozinho.", 12.5, ui.FACE_REGULAR, p.muted)
 }
 
+const LICENSE_TEXT: str = "Grátis para instalar e usar. Não pode copiar, redistribuir, modificar nem vender. O texto completo vem com o app."
+
 fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     plain_header(mut v, "Ajustes", p)
     banner(mut v, s, w, p)
@@ -331,6 +333,8 @@ fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
             link_mark(mut v, s.link, p)
         }
         if s.can_own && s.own { own_settings(mut v, s, p) }
+        cell(mut v, "license-title", "Licença", SETTING_W, p.text)
+        label(mut v, "license", LICENSE_TEXT, 12.5, ui.FACE_REGULAR, p.muted)
     }
 }
 

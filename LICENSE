@@ -1,53 +1,69 @@
-LICENÇA PROPRIETÁRIA DO BLOODER
+LICENÇA DE USO DO BLOODER
 Copyright (c) 2026 Lucas Marujo. Todos os direitos reservados.
 
-1. Este projeto é proprietário. Ele não é software livre nem de código aberto, e
-   o acesso ao repositório não concede nenhum direito além dos descritos aqui.
+1. O Blooder é proprietário. Ele não é software livre nem de código aberto. O
+   uso é gratuito, e só as permissões escritas aqui são concedidas.
 
-2. Nenhuma permissão é concedida para copiar, usar, executar, modificar,
-   traduzir, distribuir, publicar, sublicenciar, vender ou criar obras derivadas
-   deste projeto, no todo ou em parte. Isso inclui código, documentação, textos,
-   planejamento, nome, logo e mascote.
+2. Você pode baixar, instalar e usar o aplicativo Blooder de graça, em quantos
+   computadores quiser, para fins pessoais ou de trabalho. Isso inclui as cópias
+   que o próprio computador precisa fazer para baixar, instalar e executar o
+   aplicativo.
 
-3. A proibição vale para qualquer finalidade, comercial ou não, com ou sem
-   pagamento. Não há licença comercial à venda. Pagamento, doação ou patrocínio
-   não concede nenhum direito sobre o projeto.
+3. Fora o que o item 2 permite, você não pode copiar, redistribuir, publicar,
+   modificar, traduzir, sublicenciar, alugar, vender ou criar obras derivadas do
+   Blooder, no todo ou em parte. Isso vale com ou sem pagamento, e inclui
+   aplicativo, instaladores, código, documentação, textos, planejamento, nome,
+   logo e mascote.
 
-4. É proibido usar este projeto para treinar, ajustar ou avaliar modelos de
+4. Pagamento, doação ou patrocínio não concede nenhum direito além dos descritos
+   aqui.
+
+5. É proibido usar este projeto para treinar, ajustar ou avaliar modelos de
    inteligência artificial.
 
-5. Colaboradores convidados pelo titular para este repositório podem copiar,
+6. Colaboradores convidados pelo titular para este repositório podem copiar,
    executar e modificar o projeto somente para contribuir com ele. Essa permissão
    termina quando o acesso ao repositório é removido.
 
-6. Ficam ressalvados os direitos que a lei garante e que não podem ser afastados,
+7. Ficam ressalvados os direitos que a lei garante e que não podem ser afastados,
    e os direitos que os Termos de Serviço do GitHub dão aos usuários da plataforma
-   sobre repositórios públicos, como ver e criar forks dentro do GitHub. Nada além
-   disso é autorizado.
+   sobre repositórios públicos, como ver e criar forks dentro do GitHub.
 
-7. Componentes de terceiros continuam sob as próprias licenças.
+8. Componentes de terceiros continuam sob as próprias licenças, que acompanham o
+   aplicativo na pasta "licencas".
 
-8. O projeto é fornecido no estado em que se encontra, sem garantias de qualquer
-   tipo, nos limites permitidos pela lei.
+9. A permissão de uso termina se você descumprir esta licença.
+
+10. O Blooder é fornecido no estado em que se encontra, sem garantias de qualquer
+    tipo, nos limites permitidos pela lei.
 
 ------------------------------------------------------------------------------
 
-BLOODER PROPRIETARY LICENSE
+BLOODER LICENSE
 Copyright (c) 2026 Lucas Marujo. All rights reserved.
 
-This project is proprietary. It is not open source, and access to the repository
-grants no rights beyond those described here. No permission
-is granted to copy, use, run, modify, translate, distribute, publish, sublicense,
-sell or create derivative works of this project, in whole or in part, for any
-purpose, with or without payment. No commercial license is for sale. Use for
-training, tuning or evaluating artificial intelligence models is prohibited.
+Blooder is proprietary. It is not open source. Use is free of charge, and only the
+permissions written here are granted.
+
+You may download, install and use the Blooder application free of charge, on any
+number of computers, for personal or work purposes. This includes the copies your
+computer has to make to download, install and run the application.
+
+Beyond that, you may not copy, redistribute, publish, modify, translate,
+sublicense, rent, sell or create derivative works of Blooder, in whole or in part,
+with or without payment. This covers the application, installers, code,
+documentation, texts, planning, name, logo and mascot. Payment, donation or
+sponsorship grants no additional rights. Use for training, tuning or evaluating
+artificial intelligence models is prohibited.
 
 Collaborators invited to this repository by the copyright holder may copy, run
 and modify the project solely to contribute to it, until their access is removed.
 
 Rights that cannot be waived by law, and rights granted to GitHub users by the
 GitHub Terms of Service for public repositories, are unaffected. Third-party
-components remain under their own licenses. The project is provided "as is",
-without warranty of any kind, to the extent permitted by law.
+components remain under their own licenses, shipped with the application in the
+"licencas" folder. Your permission to use Blooder ends if you breach this license.
+Blooder is provided "as is", without warranty of any kind, to the extent permitted
+by law.
 
 If the two versions conflict, the Portuguese version prevails.

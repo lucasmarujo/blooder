@@ -296,3 +296,13 @@ test "the advice is drawn and its command goes to the clipboard" {
     w.input_with(mut s, .Activate { id: copy }, draw, step)
     assert s.clipboard == "sudo x" && s.copied
 }
+
+test "the settings screen tells the license" {
+    let s = sample_state(0u64)
+    send(mut s, .Go(.Settings))
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.node(ui.key("root").child("main").child("settings").child("license")) is .Some(_)
+    assert LICENSE_TEXT.contains("Grátis") && LICENSE_TEXT.contains("vender")
+}

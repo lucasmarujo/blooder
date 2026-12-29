@@ -1,9 +1,11 @@
 # Instalar o Blooder
 
+O Blooder é grátis para instalar e usar. Não pode copiar, redistribuir, modificar nem vender. Leia a [LICENSE](../LICENSE).
+
 ## Windows 10 ou 11 (64 bits)
 
 1. Baixe `Blooder-0.1.0-windows-x64.exe` e abra.
-2. O Windows pode avisar que não conhece o programa, porque ele ainda não tem assinatura paga. Antes de seguir, [confira o arquivo](#conferir-o-arquivo). Depois clique em **Mais informações** e **Executar assim mesmo**.
+2. Se aparecer o aviso azul do Windows, veja [O aviso do Windows](#o-aviso-do-windows).
 3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB, e mais 151 MB se o computador não tiver o comando `docker`.
 4. Abra um terminal novo e rode:
 
@@ -15,6 +17,16 @@ docker run hello-world
 Já usa o Docker Desktop? Não precisa trocar nada. O Blooder mostra os containers dele, e os dois motores vivem separados.
 
 **Falta o WSL?** Abra o PowerShell como administrador, rode `wsl --install --no-distribution` e reinicie o computador.
+
+### O aviso do Windows
+
+O Windows pode mostrar **"O Windows protegeu o computador"** e **"Fornecedor desconhecido"**. Isso acontece porque o instalador ainda não tem assinatura digital, um certificado pago que diz quem fez o programa. O aviso não quer dizer que achou vírus, mas também não prova que o arquivo é bom. Por isso:
+
+1. [Confira o arquivo](#conferir-o-arquivo).
+2. Se a soma for igual, clique em **Mais informações** e **Executar assim mesmo**.
+3. Se for diferente, apague o arquivo.
+
+Computadores de empresa podem bloquear programas sem assinatura. Nesse caso, fale com quem cuida deles.
 
 ## Linux (x86-64)
 
@@ -37,11 +49,17 @@ A janela precisa de Vulkan. No Debian e no Ubuntu ele vem no pacote `mesa-vulkan
 
 ## macOS
 
-Ainda não existe. Falta provar o motor num Mac.
+Ainda não existe versão para macOS, e não há data. O que falta está na [fase 6 do planejamento](planejamento.md#fase-6-macos-futura).
 
 ## Conferir o arquivo
 
-O resultado precisa ser igual ao que está em `SHA256SUMS-windows.txt` ou `SHA256SUMS-linux.txt`.
+O resultado precisa ser igual ao desta tabela, que também vem em `SHA256SUMS-windows.txt` e `SHA256SUMS-linux.txt`. Maiúsculas e minúsculas não fazem diferença.
+
+| Arquivo da 0.1.0 | SHA-256 |
+|---|---|
+| `Blooder-0.1.0-windows-x64.exe` | `6381be5a895e41dd0d2f6657d6cd6cbcda984e4ee5e0ab6a47454832dda020fb` |
+| `blooder_0.1.0_amd64.deb` | `63199215dea8fe1bb527ac01eeb811034b47c4d2450dd3a6711ade7a479df78a` |
+| `blooder-0.1.0-linux-x86_64.tar.gz` | `1e72a89b07966f62b10a6afc85eecf303e8ae584c93f2b03bb62c83885fefce1` |
 
 ```powershell
 Get-FileHash .\Blooder-0.1.0-windows-x64.exe
@@ -74,7 +92,14 @@ services:
       - host.docker.internal:host-gateway
 ```
 
-O programa no Windows precisa escutar em `0.0.0.0`, não só em `localhost`, e o firewall precisa deixar passar. No Docker Desktop, `localhost` também funciona; aqui, não.
+**Limite:** o container não alcança programas do Windows que só escutam em `localhost` ou `127.0.0.1`. No Docker Desktop isso funciona; aqui, não. A chamada falha ou fica esperando até desistir.
+
+Para funcionar:
+
+1. Faça o programa escutar em `0.0.0.0`. Muitos servidores têm uma opção como `--host 0.0.0.0`.
+2. Deixe o programa passar no firewall do Windows. Em `0.0.0.0`, outros aparelhos da sua rede também podem chegar nele se o firewall deixar, então libere só o necessário.
+
+Isso vale para o motor do Blooder no Windows, com o WSL no modo de rede padrão (NAT).
 
 ## Desinstalar
 

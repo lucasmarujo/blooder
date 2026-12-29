@@ -6,7 +6,7 @@
 
 **Containers Docker num app nativo e leve, escrito em [Blood](https://github.com/anomalyco/blood).**
 
-Windows · macOS · Linux
+Windows · Linux
 
 [Instalar](docs/instalar.md) · [Medições](docs/medicoes.md) · [Planejamento](docs/planejamento.md) · [Design](docs/design.md)
 
@@ -15,7 +15,8 @@ Windows · macOS · Linux
 </div>
 
 > [!WARNING]
-> **O Blooder ainda está em teste.** Funciona no Windows e no Linux. No macOS ainda não.
+> **O Blooder ainda está em teste.** Funciona no Windows e no Linux.
+> **Não existe versão para macOS.** Ela está no [planejamento](docs/planejamento.md#fase-6-macos-futura) como fase futura, sem data.
 > A linguagem Blood está em pré-alpha e muda sem compatibilidade entre versões.
 
 ## O que é
@@ -35,26 +36,29 @@ Uma alternativa ao Docker Desktop: uma janela para ver e controlar containers, i
 |---|---|
 | Linux | Direto no sistema, sem máquina virtual |
 | Windows | Numa distribuição WSL2 própria do Blooder |
-| macOS | A fazer: numa máquina virtual Linux leve, com o Virtualization.framework da Apple |
 
 O app, a ponte com o motor e a linha de comando são escritos em Blood. Os containers são executados pelo motor open source do Docker ([Moby](https://github.com/moby/moby)), com containerd e runc.
 
 ## Estado
 
-| Fase | Entrega | Windows | Linux | macOS |
-|---|---|---|---|---|
-| 0 | Provas técnicas, [resultados](docs/fase-0.md) | Pronta | Pronta, falta placa de vídeo real | Falta um Mac |
-| 1 | Cliente da API, provado do Docker 20.10 ao 29 | Pronta | Pronta | Falta um Mac |
-| 2 | App completo | Pronta | Pronta | Falta um Mac |
-| 3 | Motor | Próprio, em WSL2 | O do sistema, com diagnóstico | Falta um Mac |
-| 4 | Desempenho | [Medido](docs/medicoes.md) | A medir numa máquina real | Falta um Mac |
-| 5 | [Instaladores](docs/instalar.md) | Pronto, sem assinatura paga | `.deb` e `.tar.gz` | Falta um Mac |
+| Fase | Entrega | Windows | Linux |
+|---|---|---|---|
+| 0 | Provas técnicas, [resultados](docs/fase-0.md) | Pronta | Pronta, falta placa de vídeo real |
+| 1 | Cliente da API, provado do Docker 20.10 ao 29 | Pronta | Pronta |
+| 2 | App completo | Pronta | Pronta |
+| 3 | Motor | Próprio, em WSL2 | O do sistema, com diagnóstico |
+| 4 | Desempenho | [Medido](docs/medicoes.md) | A medir numa máquina real |
+| 5 | [Instaladores](docs/instalar.md) | Pronto, sem assinatura paga | `.deb` e `.tar.gz` |
+
+A fase 6, o macOS, é futura: exige um Mac com Apple Silicon e uma conta paga de desenvolvedor Apple.
 
 Detalhes, riscos e critérios de pronto em [docs/planejamento.md](docs/planejamento.md).
 
 ## Licença
 
-**Todos os direitos reservados.** Ninguém pode copiar, usar, modificar, distribuir ou vender nada deste projeto, nem pagando. Não há licença comercial. Leia a [LICENSE](LICENSE).
+**Grátis para instalar e usar**, em casa ou no trabalho. **Não pode copiar, redistribuir, modificar nem vender**, com ou sem pagamento. O Blooder não é código aberto. O que vale é o texto da [LICENSE](LICENSE).
+
+Os componentes de terceiros seguem as próprias licenças, em [`pkg/app/licenses`](pkg/app/licenses).
 
 ## Aviso
 
