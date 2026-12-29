@@ -6,14 +6,19 @@ const WAIT_TRIES: u64 = 480u64
 const WAIT_MS: i64 = 250i64
 const STOP_TRIES: u64 = 80u64
 
-fn places(program: str, home: str) -> engine.Places {
-    engine.Places { shipped: std.path.join(std.path.parent_in(std.path.host_flavor(), program) ?? "", "engine"), home: home.clone() }
+fn places(program: str, home: str, plugins: str) -> engine.Places {
+    engine.Places { plugins: plugins.clone(), shipped: std.path.join(std.path.parent_in(std.path.host_flavor(), program) ?? "", "engine"), home: home.clone() }
 }
 
 priv fn home() -> str needs { std.sys.Env } fails { engine.Trouble } {
     let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
     if local == "" { fail engine.Trouble { message: "O Windows não disse onde guardar os arquivos (LOCALAPPDATA)." } }
     std.path.join(local, "Blooder")
+}
+
+priv fn plugins() -> str needs { std.sys.Env } {
+    let folder = std.sys.Env.var("DOCKER_CONFIG") ?? std.path.join(std.sys.Env.var("USERPROFILE") ?? "", ".docker")
+    std.path.join(folder, "cli-plugins")
 }
 
 priv fn alive(quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io } {
@@ -24,7 +29,14 @@ priv fn alive(quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io } {
 priv fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
 
 priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    if engine.installed()? is .Yes { return }
+    if engine.installed()? is .Yes {
+        if engine.has_docker(at.home) { return }
+        for step in [engine.Step.GetCommands, .Context] {
+            say("${step.text()}...")?
+            step.run(at)?
+        }
+        return
+    }
     for step in engine.STEPS {
         say("${step.text()}...")?
         step.run(at)?
@@ -32,7 +44,7 @@ priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.
 }
 
 priv fn start(program: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    let at = places(program, home()?)
+    let at = places(program, home()?, plugins())
     if engine.present() && alive(quit) { return say("O motor já está ligado.")? }
     install(at)?
     say("Ligando o motor...")?
@@ -55,8 +67,8 @@ priv fn stop() needs { engine.HostSys, std.sys.Clock, std.sys.Stdio } fails { en
 
 fn check_line(good: bool, name: str, fix: str) -> str { if good { "[ok]   $name" } else { "[erro] $name. $fix" } }
 
-priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    let wsl = try engine.Step.CheckWsl.run(engine.Places { shipped: "", home: "" })
+priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+    let wsl = try engine.Step.CheckWsl.run(engine.Places { shipped: "", home: "", plugins: "" })
     if wsl is .Err(e) {
         say(check_line(false, "WSL", e.message))?
         return 1u8
@@ -69,15 +81,16 @@ priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, engine.H
     say(check_line(up, "Motor ligado", "Rode: blooder start"))?
     let answers = up && alive(quit)
     say(check_line(answers, "Motor respondendo", "Veja as últimas linhas do motor aqui embaixo."))?
+    say(check_line(engine.has_docker(home()?), "Comando docker", "Rode: blooder start"))?
     if up && !answers { say(engine.last_words()?)? }
     if have is .Yes && up && answers { 0u8 } else { 1u8 }
 }
 
-priv fn remove(word: str) needs { engine.HostSys, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+priv fn remove(word: str) needs { engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
     if engine.installed()? is .No { return say("O motor do Blooder não está instalado.")? }
     if word != ERASE_WORD { return say("Isto apaga TODOS os containers, imagens e volumes do motor do Blooder. Não tem volta.\nSe é isso mesmo, rode: blooder remove $ERASE_WORD")? }
     stop()?
-    engine.erase()?
+    engine.erase(places(engine.program()?, home()?, plugins()))?
     say("Motor apagado.")?
 }
 

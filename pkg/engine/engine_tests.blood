@@ -40,3 +40,24 @@ test "limits are saved, and a broken file means the standard ones" {
         assert load_config("/h") == Config.standard()
     }
 }
+
+test "our own docker command is used only when it is there" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        assert docker_program("/h") == "docker.exe"
+        std.sys.Fs.make_dir_all("/h/cli")?
+        std.sys.write_text(std.path.join("/h/cli", "docker.exe"), "x")?
+        assert docker_program("/h").contains("cli")
+    }
+}
+
+test "removing takes back only the plugins we brought" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let p = Places { shipped: "", home: "/h", plugins: "/p" }
+        std.sys.Fs.make_dir_all("/h/cli")?
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text(std.path.join("/p", COMPOSE_FILE), "de outra pessoa")?
+        drop_commands(p)
+        assert std.sys.Fs.exists(std.path.join("/p", COMPOSE_FILE))?
+        assert !std.sys.Fs.exists("/h/cli")?
+    }
+}

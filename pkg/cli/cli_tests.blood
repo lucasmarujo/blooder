@@ -13,7 +13,7 @@ test "status counts only active containers as running" {
 }
 
 test "the engine files are beside the program, not in the current folder" {
-    if std.os.target() is .Windows { assert places(r"C:\a b\blooder.exe", "h").shipped.starts_with(r"C:\a b") }
+    if std.os.target() is .Windows { assert places(r"C:\a b\blooder.exe", "h", "p").shipped.starts_with(r"C:\a b") }
 }
 
 test "a failure shows the command that fixes it" {

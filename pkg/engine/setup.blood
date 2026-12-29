@@ -8,6 +8,16 @@ const ROOT_SUM: str = "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec
 const BUNDLE_FILE: str = "docker-29.10.2.tgz"
 const BUNDLE_URL: str = "https://download.docker.com/linux/static/stable/x86_64/docker-29.10.2.tgz"
 const BUNDLE_SUM: str = "6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9"
+const COMMAND_FILE: str = "docker-29.10.2.zip"
+const COMMAND_URL: str = "https://download.docker.com/win/static/stable/x86_64/docker-29.10.2.zip"
+const COMMAND_SUM: str = "3438bfa948dbdc580c02d2f8679589a3ff18876192ee5ec999275b27a67b54bf"
+const COMPOSE_FILE: str = "docker-compose.exe"
+const COMPOSE_URL: str = "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-windows-x86_64.exe"
+const COMPOSE_SUM: str = "7a0e8c884521adfb5dbf7c6250f89172cd7f5cb68ce284c401cc3fe1a116f988"
+const BUILDX_FILE: str = "docker-buildx.exe"
+const BUILDX_URL: str = "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.windows-amd64.exe"
+const BUILDX_SUM: str = "4a665d2c71f6f87a42313cb8847b8e834e2dfb1626a1b57fcdbaacf41a6c8387"
+const DOCKER: str = "docker.exe"
 const SHIPPED: [str; 3] = ["blooder-agent", "boot.sh", "setup.sh"]
 const BOOT: str = "/usr/local/bin/blooder-boot"
 const NANOS_PER_S: u64 = 1_000_000_000u64
@@ -19,11 +29,11 @@ const LOG_LINES: str = "20"
 
 pub struct Trouble { pub message: str }
 
-pub struct Places { pub shipped: str, pub home: str }
+pub struct Places { pub shipped: str, pub home: str, pub plugins: str }
 
-@derive(Copy, Eq, Show) pub enum Step { CheckWsl, GetLinux, GetEngine, MakeLinux, Install, Context }
+@derive(Copy, Eq, Show) pub enum Step { CheckWsl, GetLinux, GetEngine, MakeLinux, Install, GetCommands, Context }
 
-pub const STEPS: [Step; 6] = [.CheckWsl, .GetLinux, .GetEngine, .MakeLinux, .Install, .Context]
+pub const STEPS: [Step; 7] = [.CheckWsl, .GetLinux, .GetEngine, .MakeLinux, .Install, .GetCommands, .Context]
 
 @derive(Copy, Eq, Show) pub enum Installed { No, Old, Yes }
 
@@ -34,6 +44,7 @@ pub fn Step.text(s: Step) -> str {
         .GetEngine => "Baixando o motor (79 MB)"
         .MakeLinux => "Criando o Linux do Blooder"
         .Install => "Instalando o motor"
+        .GetCommands => "Procurando o comando docker (se faltar, baixa 151 MB)"
         .Context => "Avisando o comando docker"
     }
 }
@@ -41,6 +52,15 @@ pub fn Step.text(s: Step) -> str {
 fn Places.cache(p: Places) -> str { std.path.join(p.home, "cache") }
 
 fn Places.disk(p: Places) -> str { std.path.join(p.home, "engine") }
+
+fn Places.commands(p: Places) -> str { std.path.join(p.home, "cli") }
+
+pub fn docker_program(home: str) -> str needs { std.sys.Fs } {
+    let own = std.path.join(std.path.join(home, "cli"), DOCKER)
+    if std.sys.Fs.exists(own) ?? false { own } else { DOCKER.clone() }
+}
+
+pub fn has_docker(home: str) -> bool needs { std.sys.Fs, std.sys.Process } { (try run(docker_program(home), ["--version"], QUICK_S)) is .Ok(_) }
 
 pub fn endpoint() -> str { "npipe:////./pipe/blooder_engine" }
 
@@ -131,6 +151,34 @@ priv fn ship(p: Places) needs { std.sys.Fs } fails { Trouble } {
     }
 }
 
+priv fn bring(p: Places, name: str, url: str, sum: str, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let to = std.path.join(folder, name)
+    if std.sys.Fs.exists(to) ?? false { return }
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta $folder." } }
+    fetch(p, name, url, sum)?
+    if (try std.sys.Fs.rename(std.path.join(p.cache(), name), to)) is .Err(_) { fail Trouble { message: "Não consegui guardar $to." } }
+}
+
+priv fn get_commands(p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    if has_docker(p.home) { return }
+    fetch(p, COMMAND_FILE, COMMAND_URL, COMMAND_SUM)?
+    if (try std.sys.Fs.make_dir_all(p.commands())) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.commands()}." } }
+    let zip = std.path.join(p.cache(), COMMAND_FILE)
+    let _ = run("tar.exe", ["-xf", zip.clone(), "-C", p.commands(), "--strip-components", "1", "docker/$DOCKER"], SLOW_S)?
+    let _: Option<()> = try std.sys.Fs.remove(zip)
+    bring(p, COMPOSE_FILE, COMPOSE_URL, COMPOSE_SUM, p.plugins)?
+    bring(p, BUILDX_FILE, BUILDX_URL, BUILDX_SUM, p.plugins)?
+}
+
+priv fn drop_commands(p: Places) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(p.commands()) ?? false) { return }
+    for (name, sum) in [(COMPOSE_FILE, COMPOSE_SUM), (BUILDX_FILE, BUILDX_SUM)] {
+        let path = std.path.join(p.plugins, name)
+        if (try sum_of(path)) is .Ok(have) && have == sum { let _: Option<()> = try std.sys.Fs.remove(path) }
+    }
+    let _: Option<()> = try std.sys.Fs.remove_tree(p.commands())
+}
+
 pub fn Step.run(s: Step, p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     match s {
         .CheckWsl => {
@@ -147,16 +195,21 @@ pub fn Step.run(s: Step, p: Places) needs { std.sys.Fs, std.sys.Process } fails 
             let _ = run("wsl.exe", ["-d", DISTRO, "--cd", p.cache(), "--exec", "sh", "./setup.sh", BUNDLE_FILE, BUNDLE_SUM, VERSION], SLOW_S)?
             let _ = run("wsl.exe", ["--terminate", DISTRO], QUICK_S)?
         }
+        .GetCommands => get_commands(p)?
         .Context => {
-            if (try run("docker.exe", ["context", "inspect", DISTRO], QUICK_S)) is .Ok(_) { return }
-            let _: Option<str> = try run("docker.exe", ["context", "create", DISTRO, "--description", "Blooder", "--docker", "host=${endpoint()}"], QUICK_S)
+            let docker = docker_program(p.home)
+            if (try run(docker, ["context", "inspect", DISTRO], QUICK_S)) is .Ok(_) { return }
+            let _: Option<str> = try run(docker, ["context", "create", DISTRO, "--description", "Blooder", "--docker", "host=${endpoint()}"], QUICK_S)
+            if docker != DOCKER { let _: Option<str> = try run(docker, ["context", "use", DISTRO], QUICK_S) }
         }
     }
 }
 
 pub fn last_words() -> str needs { std.sys.Process } fails { Trouble } { inside(["tail", "-n", LOG_LINES, "/var/log/blooder/dockerd.log"], QUICK_S)? }
 
-pub fn erase() needs { std.sys.Process } fails { Trouble } {
+pub fn erase(p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     let _ = run("wsl.exe", ["--unregister", DISTRO], SLOW_S)?
-    let _: Option<str> = try run("docker.exe", ["context", "rm", "--force", DISTRO], QUICK_S)
+    let _: Option<str> = try run(docker_program(p.home), ["context", "rm", "--force", DISTRO], QUICK_S)
+    drop_commands(p)
+    let _: Option<()> = try std.sys.Fs.remove_tree(p.cache())
 }

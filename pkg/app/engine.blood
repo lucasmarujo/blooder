@@ -250,7 +250,7 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
         .Disk => h.tell(.Disked(.Some(docker_api.disk(at, h.quit)?)))
         .Prune(what) => h.tell(.Freed(docker_api.prune(at, what, h.quit)?))
         .Compose { project, action } => {
-            docker_api.compose(project, action, if h.uses_own() { engine.endpoint() } else { "" })?
+            docker_api.compose(project, action, engine.docker_program(h.tools.home), if h.uses_own() { engine.endpoint() } else { "" })?
             h.refresh.store(1u32, .Release)
             h.tell(.Composed { name: project.name.clone(), error: "" })
         }

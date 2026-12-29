@@ -31,8 +31,8 @@ fn compose_reason(stderr: str) -> str {
     out
 }
 
-pub fn compose(c: Compose, action: ComposeAction, host: str) needs { std.sys.Process } fails { ApiError } {
-    let cmd = std.sys.command("docker")
+pub fn compose(c: Compose, action: ComposeAction, docker: str, host: str) needs { std.sys.Process } fails { ApiError } {
+    let cmd = std.sys.command(docker)
     cmd.args = compose_args(c, action, host)
     cmd.cwd = c.folder.clone()
     cmd.timeout_ns = COMPOSE_MS * NANOS_PER_MS
