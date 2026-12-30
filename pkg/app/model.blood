@@ -6,7 +6,7 @@ const OVERSCAN: f32 = 104.0
 const HISTORY: u64 = 32u64
 const SWEEP: u64 = 32u64
 const BYTES_PER_MB: f64 = 1048576.0
-const NO_PROJECT: str = "Sem projeto"
+const NO_PROJECT: str = ""
 const DEFAULT_VIEW_H: f32 = 600.0
 
 @derive(Copy, Eq, Show) pub enum Screen { Containers, Images, Volumes, Networks, Disk, Settings }
@@ -15,7 +15,7 @@ const DEFAULT_VIEW_H: f32 = 600.0
 
 @derive(Copy, Eq, Show) pub enum Row { Group { project: u64 }, Item { at: u64 } }
 
-@derive(Eq, Show) pub enum Link { Demo, Connecting, Online, Offline { reason: str } }
+@derive(Eq, Show) pub enum Link { Demo, Connecting, Online, Offline { reason: words.Text } }
 
 pub struct Reading { id: str, usage: docker_api.Usage }
 
@@ -46,8 +46,8 @@ pub enum Msg {
     CancelRemove
     Loaded(Vec<docker_api.Container>)
     Measured(Vec<Reading>)
-    Lost(str)
-    Acted { id: str, error: str }
+    Lost(words.Text)
+    Acted { id: str, error: words.Text }
     CloseAlert
     Show(Tab)
     Detailed(docker_api.Detail)
@@ -62,10 +62,10 @@ pub enum Msg {
     PickThing(str)
     ThingScroll { dy: f32, view_h: f32 }
     RemoveThing(str)
-    Failed(str)
+    Failed(words.Text)
     StartPull
     Pulling(PullView)
-    Pulled(str)
+    Pulled(words.Text)
     Run
     Ran(str)
     Measure
@@ -75,7 +75,7 @@ pub enum Msg {
     Freed(u64)
     ShellEvent(ui.InputEvent)
     ShellOut { round: u64, bytes: Vec<u8> }
-    ShellEnd { round: u64, error: str }
+    ShellEnd { round: u64, error: words.Text }
     ShellSize(ui.Size)
     ShellPaste(str)
     ShellTick(u64)
@@ -83,7 +83,7 @@ pub enum Msg {
     AskDown(str)
     Compose { name: str, action: docker_api.ComposeAction }
     OpenCompose
-    Composed { name: str, error: str }
+    Composed { name: str, error: words.Text }
     ToggleProject(u64)
     SetFilter(Filter)
     Typed { field: Field, text: str }
@@ -91,13 +91,14 @@ pub enum Msg {
     Scroll { dy: f32, view_h: f32 }
     Rail { start: bool, to: f32, view_h: f32 }
     ToggleTheme
+    Speak(words.Lang)
     UseOwn(bool)
     Power(bool)
-    Powered { on: bool, error: str }
+    Powered { on: bool, error: words.Text }
     Limit(engine.Config)
     Autostart(bool)
-    Autostarted { on: bool, error: str }
-    Noted(str)
+    Autostarted { on: bool, error: words.Text }
+    Noted(words.Text)
 }
 
 @derive(Copy, Eq, Show) pub enum Power { Idle, Starting, Stopping }
@@ -119,8 +120,8 @@ pub struct State {
     link: Link = .Connecting
     pending: Vec<Pending> = []
     outbox: Vec<Order> = []
-    alert: str = ""
-    note: str = ""
+    alert: words.Text = .Nothing
+    note: words.Text = .Nothing
     tab: Tab = .Summary
     detail: Option<docker_api.Detail> = .None
     revealed: Vec<str> = []
@@ -145,6 +146,7 @@ pub struct State {
     filter: Filter = .All
     query: str = ""
     dark: bool = true
+    lang: words.Lang = .En
     can_own: bool = false
     own: bool = false
     power: Power = Power.Idle
@@ -153,15 +155,19 @@ pub struct State {
     logo: ui.ImageId = ui.ImageId.none()
 }
 
-pub fn status_label(s: docker_api.Status) -> str {
+pub fn status_label(s: docker_api.Status) -> words.Text {
     match s {
-        .Running => "Rodando"
-        .Restarting => "Reiniciando"
-        .Paused => "Pausado"
-        .Stopped => "Parado"
-        .Failed => "Falhou"
+        .Running => .Running
+        .Restarting => .Restarting
+        .Paused => .Paused
+        .Stopped => .Stopped
+        .Failed => .Failed
     }
 }
+
+fn Project.title(p: Project, l: words.Lang) -> str { if p.name == NO_PROJECT { words.Text.NoProject.say(l) } else { p.name.clone() } }
+
+fn State.say(s: State, t: words.Text) -> str { t.say(s.lang) }
 
 pub fn State.new(move projects: Vec<Project>, move containers: Vec<Container>) -> State {
     let s = State { containers: move containers, projects: move projects, limits: engine.Config.standard() }
@@ -169,10 +175,7 @@ pub fn State.new(move projects: Vec<Project>, move containers: Vec<Container>) -
     s
 }
 
-fn percent(value: f32) -> str {
-    let tenths = std.f32.round(value * 10.0).to_u64()
-    "${tenths / 10u64},${tenths % 10u64}%"
-}
+fn percent(value: f32, l: words.Lang) -> str { "${l.tenths(std.f32.round(value * 10.0).to_u64())}%" }
 
 fn megabytes_of(bytes: u64) -> f32 { (bytes.to_f64() / BYTES_PER_MB).to_f32() }
 
@@ -184,7 +187,7 @@ priv fn State.matches(s: State, c: Container, needle: str) -> bool {
         .Running => c.status.is_active()
         .Stopped => !c.status.is_active()
     }
-    by_status && (needle == "" || c.name.lower().contains(needle) || c.image.lower().contains(needle) || s.projects[c.project].name.lower().contains(needle))
+    by_status && (needle == "" || c.name.lower().contains(needle) || c.image.lower().contains(needle) || s.projects[c.project].title(s.lang).lower().contains(needle))
 }
 
 priv fn State.push_row(mut s: State, row: Row, h: f32) {
@@ -443,14 +446,14 @@ priv fn State.act(mut s: State, id: str, action: docker_api.Action) {
         return
     }
     if !(s.link is .Online) { return }
-    s.alert = ""
+    s.alert = .Nothing
     s.containers[at].busy = true
     s.pending.push(Pending { id: id.clone() })
     s.outbox.push(.Act { id: id.clone(), action })
 }
 
-priv fn State.finish(mut s: State, id: str, error: str) {
-    if error != "" {
+priv fn State.finish(mut s: State, id: str, error: words.Text) {
+    if error != .Nothing {
         s.alert = error.clone()
         s.pending = [p.clone() for p in s.pending if p.id != id]
         if s.find(id) is .Some(i) { s.containers[i].busy = false }
@@ -459,13 +462,13 @@ priv fn State.finish(mut s: State, id: str, error: str) {
     for i in 0..s.pending.len() { if s.pending[i].id == id { s.pending[i].done = true } }
 }
 
-fn State.lose(mut s: State, move reason: str) {
+fn State.lose(mut s: State, move reason: words.Text) {
     s.link = .Offline { reason: move reason }
     s.pending.clear()
     s.outbox = [o.clone() for o in s.outbox if o.stands_alone()]
     s.history.clear()
     s.confirm_remove = false
-    s.alert = ""
+    s.alert = .Nothing
     s.pull = .None
     s.composing = []
     s.close_shell()
@@ -479,8 +482,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Go(screen) => {
             s.screen = screen
             s.query = ""
-            s.alert = ""
-            s.note = ""
+            s.alert = .Nothing
+            s.note = .Nothing
             s.ask_prune = .None
             s.rebuild()
             s.open_page()
@@ -510,21 +513,22 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Rail { start, to, view_h } => s.rail_to(start, to, view_h)
         .ToggleTheme => { s.dark = !s.dark; s.theme_shell(); s.outbox.push(.Save(s.prefs())) }
+        .Speak(lang) => { s.speak(lang); s.outbox.push(.Save(s.prefs())) }
         .UseOwn(own) => s.use_own(own)
         .Power(on) => s.switch_power(on)
         .Powered { on, error } => {
             s.power = .Idle
-            if error != "" { s.alert = move error } else if !on { s.lose("O motor do Blooder está desligado.") }
+            if error != .Nothing { s.alert = move error } else if !on { s.lose(.EngineOff) }
         }
         .Limit(c) => { s.limits = c; s.outbox.push(.Limits(c)) }
         .Autostart(on) => s.outbox.push(.Autostart(on))
-        .Autostarted { on, error } => if error != "" { s.alert = move error } else { s.autostart = on; s.outbox.push(.Save(s.prefs())) }
-        .Noted(text) => { s.alert = ""; s.note = move text }
+        .Autostarted { on, error } => if error != .Nothing { s.alert = move error } else { s.autostart = on; s.outbox.push(.Save(s.prefs())) }
+        .Noted(text) => { s.alert = .Nothing; s.note = move text }
         .Loaded(list) => s.load(move list)
         .Measured(readings) => s.measure(readings)
         .Lost(reason) => s.lose(move reason)
         .Acted { id, error } => s.finish(id, error)
-        .CloseAlert => { s.alert = ""; s.note = "" }
+        .CloseAlert => { s.alert = .Nothing; s.note = .Nothing }
         .Show(tab) => {
             s.tab = tab
             if tab is .Terminal { s.open_shell(mut cmds) }
@@ -541,7 +545,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenCompose => s.open_compose()
         .Composed { name, error } => {
             s.composing = [n.clone() for n in s.composing if n != name]
-            if error != "" { s.alert = move error } else { s.note = "Projeto atualizado." }
+            if error != .Nothing { s.alert = move error } else { s.note = .ProjectUpdated }
         }
         .Detailed(d) => if s.selected == .Some(d.id.clone()) { s.detail = .Some(move d) }
         .Reveal(name) => if s.revealed.contains(name) { s.revealed = [n.clone() for n in s.revealed if n != name] } else { s.revealed.push(move name) }
@@ -550,7 +554,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .LogEnd => s.logs.follow = true
         .Advice(help) => { if s.advice != help { s.copied = false }; s.advice = move help }
         .CopyAdvice => if s.advice is .Some(help) { s.clipboard = help.command.clone(); s.copied = true }
-        .CopyLogs => { s.clipboard = s.log_text(); s.note = "Logs copiados." }
+        .CopyLogs => { s.clipboard = s.log_text(); s.note = .LogsCopied }
         .Things { kind, list } => s.show_things(kind, move list)
         .PickThing(name) => s.pick_thing(name)
         .ThingScroll { dy, view_h } => s.page.scroll = scroll_by(s.page.scroll, dy, s.page.rows.len(), THING_H, view_h)
@@ -560,14 +564,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Pulling(p) => if s.pull is .Some(_) { s.pull = .Some(move p) }
         .Pulled(error) => {
             s.pull = .None
-            if error == "" { s.form.pull = ""; s.note = "Imagem baixada." } else { s.alert = move error }
+            if error == .Nothing { s.form.pull = ""; s.note = .ImagePulled } else { s.alert = move error }
         }
         .Run => s.run_selected()
         .Ran(id) => { s.screen = .Containers; s.query = ""; s.filter = .All; s.rebuild(); s.select(id) }
-        .Measure => if s.link is .Online && !s.disk_busy { s.disk_busy = true; s.ask_prune = .None; s.alert = ""; s.outbox.push(.Disk) }
+        .Measure => if s.link is .Online && !s.disk_busy { s.disk_busy = true; s.ask_prune = .None; s.alert = .Nothing; s.outbox.push(.Disk) }
         .Disked(d) => { s.disk = d; s.disk_busy = false }
         .AskPrune(what) => s.ask_prune = .Some(what)
         .Prune(what) => if s.ask_prune == .Some(what) && !s.disk_busy { s.ask_prune = .None; s.disk_busy = true; s.outbox.push(.Prune(what)) }
-        .Freed(bytes) => { s.note = "Liberado: ${size_text(bytes)}."; s.disk_busy = true; s.outbox.push(.Disk) }
+        .Freed(bytes) => { s.note = .Freed(size_text(bytes, s.lang)); s.disk_busy = true; s.outbox.push(.Disk) }
     }
 }

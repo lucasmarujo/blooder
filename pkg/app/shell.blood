@@ -218,17 +218,17 @@ fn State.shell_event(mut s: State, e: ui.InputEvent) -> Option<ui.terminal.PaneI
 
 fn shell_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
     if s.link is .Demo {
-        notice(mut v, "Só com o Docker de verdade", "", p)
+        notice(mut v, s.say(.OnlyRealDocker), "", p)
         return
     }
     if !(s.containers[at].status is .Running) {
-        notice(mut v, "O container não está rodando", "Inicie o container para usar o terminal.", p)
+        notice(mut v, s.say(.ContainerNotRunning), s.say(.StartForTerminal), p)
         return
     }
     if s.shell.panes.len() == 0u64 || s.shell.ended {
         v.col("ended", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
-            label(mut v, "title", "O terminal fechou", 16.0, ui.FACE_SEMIBOLD, p.text)
-            text_button(mut v, "again", "Abrir de novo", p.brand, white(), .Hug, .Show(.Terminal))
+            label(mut v, "title", s.say(.TerminalClosed), 16.0, ui.FACE_SEMIBOLD, p.text)
+            text_button(mut v, "again", s.say(.OpenAgain), p.brand, white(), .Hug, .Show(.Terminal))
         }
         return
     }
@@ -238,6 +238,6 @@ fn shell_page(mut v: ui.View<Msg>, at: u64, s: State, w: f32, p: Palette) {
         v.on_input { move e =>
             if e.kind is .Mods || e.kind is .KeyUp { .. } || e.kind is .Leave { .Pass } else { .Send(.ShellEvent(move e)) }
         }
-        v.describe_label("Terminal")
+        v.describe_label(s.say(.Terminal))
     }
 }

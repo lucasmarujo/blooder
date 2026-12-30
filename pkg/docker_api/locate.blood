@@ -49,6 +49,6 @@ pub fn locate(l: Lookup) -> transport.Endpoint needs { std.sys.Fs } fails { ApiE
     }
     match transport.Endpoint.parse(host) {
         .Some(at) => at
-        .None => fail ApiError.Offline { reason: "O Docker escolhido não fica neste computador. O Blooder só fala com o Docker local.", cause: .Remote }
+        .None => fail ApiError.Offline { reason: .RemoteDocker, cause: .Remote }
     }
 }

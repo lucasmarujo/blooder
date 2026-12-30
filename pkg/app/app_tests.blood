@@ -16,7 +16,7 @@ priv fn found(id: str, project: str, status: docker_api.Status) -> docker_api.Co
 
 priv fn live() -> State {
     let s = State.new([], [])
-    send(mut s, .Loaded([found("c", "", .Stopped), found("b", "loja", .Running), found("a", "loja", .Running)]))
+    send(mut s, .Loaded([found("c", "", .Stopped), found("b", "shop", .Running), found("a", "shop", .Running)]))
     s
 }
 
@@ -34,7 +34,7 @@ test "a query matches name, image or project without caring about case" {
     let s = sample_state(0u64)
     send(mut s, .Typed { field: .Search, text: "POSTGRES" })
     assert items(s) == 1u64
-    send(mut s, .Typed { field: .Search, text: "loja" })
+    send(mut s, .Typed { field: .Search, text: "shop" })
     assert items(s) == 5u64
     send(mut s, .Typed { field: .Search, text: "nada-disso" })
     assert s.rows.len() == 0u64
@@ -53,7 +53,7 @@ test "filters split running from stopped containers" {
 test "stopping a container updates its project count" {
     let s = sample_state(0u64)
     let before = s.projects[0].running
-    send(mut s, .Act { id: "loja-web", action: .Stop })
+    send(mut s, .Act { id: "shop-web", action: .Stop })
     assert s.containers[0].status is .Stopped
     assert s.projects[0].running == before - 1u64
 }
@@ -77,9 +77,9 @@ test "removing asks first and escape cancels the question before closing" {
 test "arrows skip project headers and stop at the ends" {
     let s = sample_state(0u64)
     send(mut s, .Step(1i64))
-    assert s.selected == .Some("loja-web")
+    assert s.selected == .Some("shop-web")
     send(mut s, .Step(-1i64))
-    assert s.selected == .Some("loja-web")
+    assert s.selected == .Some("shop-web")
     for _ in 0..5 { send(mut s, .Step(1i64)) }
     assert s.selected == .Some("blog-wordpress")
 }
@@ -113,7 +113,7 @@ test "clicking a row opens its details and the button stops it" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let row = ui.key("root").child("main").child("body").child("rows").index(1).child("line")
     w.input_with(mut s, .Activate { id: row }, draw, step)
-    assert s.selected == .Some("loja-web")
+    assert s.selected == .Some("shop-web")
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Tick { now_ns: 1000000000u64 }, draw, step)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -131,7 +131,7 @@ test "the mouse reaches the rows and the wheel moves the list" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Down { x: 500.0, y: 246.0 }, draw, step)
     w.input_with(mut s, .Up { x: 500.0, y: 246.0 }, draw, step)
-    assert s.selected == .Some("loja-api")
+    assert s.selected == .Some("shop-api")
 }
 
 test "the search shortcut points at the real field" {
@@ -145,7 +145,7 @@ test "the search shortcut points at the real field" {
 test "the live list is grouped by project with loose containers last" {
     let s = live()
     assert s.link is .Online
-    assert s.projects.len() == 2u64 && s.projects[0].name == "loja" && s.projects[1].name == NO_PROJECT
+    assert s.projects.len() == 2u64 && s.projects[0].name == "shop" && s.projects[1].name == NO_PROJECT
     assert s.containers[0].id == "a" && s.containers[2].id == "c"
 }
 
@@ -155,7 +155,7 @@ test "a refresh keeps the selection, the closed projects and the last numbers" {
     send(mut s, .Measured([used("b", 0u64, 1000u64, 10u64)]))
     send(mut s, .Measured([used("b", 50u64, 2000u64, 10u64)]))
     send(mut s, .ToggleProject(1u64))
-    send(mut s, .Loaded([found("0", "aaa", .Running), found("b", "loja", .Running), found("c", "", .Stopped)]))
+    send(mut s, .Loaded([found("0", "aaa", .Running), found("b", "shop", .Running), found("c", "", .Stopped)]))
     assert s.selected == .Some("b") && s.containers[1].cpu is .Some(cpu) && std.f32.abs(cpu - 5.0) < 0.01 && s.containers[1].last is .Some(_) && s.history.len() == 1u64
     assert !s.projects[2].open && s.projects[1].open
     send(mut s, .Loaded([found("c", "", .Stopped)]))
@@ -167,27 +167,27 @@ test "an action goes out once and waits for the next list" {
     send(mut s, .Act { id: "a", action: .Stop })
     send(mut s, .Act { id: "a", action: .Stop })
     assert s.outbox.len() == 1u64 && s.containers[0].busy
-    send(mut s, .Loaded([found("a", "loja", .Running)]))
+    send(mut s, .Loaded([found("a", "shop", .Running)]))
     assert s.containers[0].busy
-    send(mut s, .Acted { id: "a", error: "" })
+    send(mut s, .Acted { id: "a", error: .Nothing })
     assert s.containers[0].busy
-    send(mut s, .Loaded([found("a", "loja", .Stopped)]))
+    send(mut s, .Loaded([found("a", "shop", .Stopped)]))
     assert !s.containers[0].busy && s.containers[0].status is .Stopped
 }
 
 test "a refused action frees the container and shows why" {
     let s = live()
     send(mut s, .Act { id: "a", action: .Stop })
-    send(mut s, .Acted { id: "a", error: "porta em uso" })
-    assert !s.containers[0].busy && s.alert == "porta em uso"
+    send(mut s, .Acted { id: "a", error: words.raw("porta em uso") })
+    assert !s.containers[0].busy && s.alert == words.raw("porta em uso")
     send(mut s, .CloseAlert)
-    assert s.alert == ""
+    assert s.alert == .Nothing
 }
 
 test "without docker nothing is sent and nothing is watched" {
     let s = live()
     send(mut s, .Act { id: "a", action: .Stop })
-    send(mut s, .Lost("caiu"))
+    send(mut s, .Lost(words.raw("caiu")))
     assert s.outbox.len() == 0u64 && s.pending.len() == 0u64 && s.watched().len() == 0u64
     send(mut s, .Act { id: "a", action: .Stop })
     assert s.outbox.len() == 0u64
@@ -203,7 +203,7 @@ test "the total adds every running container, shown or not" {
     send(mut s, .Measured([used("b", 200u64, 2000u64, 28u64)]))
     send(mut s, .Typed { field: .Search, text: "nada-disso" })
     assert s.total() is .Some(sum) && std.f32.abs(sum.cpu - 30.0) < 0.01 && sum.memory_mb == 128.0
-    send(mut s, .Loaded([found("a", "loja", .Stopped), found("b", "loja", .Stopped)]))
+    send(mut s, .Loaded([found("a", "shop", .Stopped), found("b", "shop", .Stopped)]))
     assert s.total() == .Some(Sample { cpu: 0.0, memory_mb: 0.0 })
 }
 
@@ -220,7 +220,7 @@ test "the total is written under the column names" {
 test "containers out of sight are measured a few at a time, and all get their turn" {
     let s = State.new([], [])
     let many: Vec<docker_api.Container> = []
-    for i in 0..200 { many.push(found("id-${i}", "loja", .Running)) }
+    for i in 0..200 { many.push(found("id-${i}", "shop", .Running)) }
     send(mut s, .Loaded(move many))
     for round in 0u64..20u64 {
         let ids = s.watched()
@@ -233,7 +233,7 @@ test "containers out of sight are measured a few at a time, and all get their tu
 test "only a bounded number of running containers is measured" {
     let s = State.new([], [])
     let many: Vec<docker_api.Container> = []
-    for i in 0..5000 { many.push(found("id-${i}", "loja", .Running)) }
+    for i in 0..5000 { many.push(found("id-${i}", "shop", .Running)) }
     send(mut s, .Loaded(move many))
     assert s.watched().len() > 0u64 && s.watched().len() <= 18u64 + SWEEP
     s.hidden = true
@@ -260,7 +260,7 @@ test "list refreshes are spaced out" {
 
 test "every connection state draws" {
     let sh = ui.FakeShell {}
-    for link in [Link.Connecting, Link.Offline { reason: "caiu" }, Link.Online] {
+    for link in [Link.Connecting, Link.Offline { reason: words.raw("caiu") }, Link.Online] {
         let s = State.new([], [])
         s.link = link.clone()
         let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
@@ -328,8 +328,8 @@ test "the scrollbar can be dragged and the page keys move the list" {
 
 test "the advice is drawn and its command goes to the clipboard" {
     let s = live()
-    send(mut s, .Lost("caiu"))
-    send(mut s, .Advice(.Some(docker_api.Help { title: "Desligado", detail: "Ligue", command: "sudo x" })))
+    send(mut s, .Lost(words.raw("caiu")))
+    send(mut s, .Advice(.Some(docker_api.Help { title: words.raw("Desligado"), detail: words.raw("Ligue"), command: "sudo x" })))
     let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -346,5 +346,5 @@ test "the settings screen tells the license" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     assert w.a11y.node(ui.key("root").child("main").child("settings").child("license")) is .Some(_)
-    assert LICENSE_TEXT.contains("Grátis") && LICENSE_TEXT.contains("vender")
+    assert words.Text.LicenseNote.say(.En).contains("sell") && words.Text.LicenseNote.say(.Pt).contains("vender")
 }

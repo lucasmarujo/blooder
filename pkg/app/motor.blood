@@ -13,35 +13,35 @@ fn tools_near(app: str, home: str) -> Tools needs { std.sys.Fs } {
     if std.sys.Fs.exists(cli) ?? false { Tools { cli, home: home.clone(), app: app.clone() } } else { Tools {} }
 }
 
-priv fn call(program: str, args: Vec<str>, limit_ns: u64) -> str needs { std.sys.Process } {
+priv fn call(program: str, args: Vec<str>, limit_ns: u64) -> words.Text needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.timeout_ns = limit_ns
     try {
         let _ = std.sys.Process.run(cmd)?
-        ""
+        words.Text.Nothing
     } catch {
-        std.sys.Nonzero { output } => if output.stderr.trim() == "" { "O comando não funcionou." } else { output.stderr.trim() }
-        std.sys.IoError { kind, .. } => if kind is .TimedOut { "Demorou demais." } else { "Não consegui abrir $program." }
+        std.sys.Nonzero { output } => if output.stderr.trim() == "" { .CommandFailed } else { words.raw(output.stderr.trim()) }
+        std.sys.IoError { kind, .. } => if kind is .TimedOut { .TookTooLong(program.clone()) } else { .CannotOpen(program.clone()) }
     }
 }
 
-fn last_line(text: str) -> str {
+fn last_line(text: str) -> words.Text {
     let last = ""
     for line in std.text.split(text, "\n") { if line.trim() != "" { last = line.trim() } }
-    if last == "" { "O comando não funcionou." } else { last }
+    if last == "" { .CommandFailed } else { words.raw(last) }
 }
 
-fn switch_engine(t: Tools, on: bool, quit: std.sync.Atomic<u32>) -> str needs { engine.HostSys, std.sys.Fs } {
+fn switch_engine(t: Tools, on: bool, quit: std.sync.Atomic<u32>) -> words.Text needs { engine.HostSys, std.sys.Fs } {
     if std.os.target() is .Windows {
         let log = std.path.join(t.home, SWITCH_LOG)
-        if (try std.sys.Fs.make_dir_all(t.home)) is .Err(_) { return "Não consegui criar a pasta ${t.home}." }
+        if (try std.sys.Fs.make_dir_all(t.home)) is .Err(_) { return .CannotMakeFolder(t.home.clone()) }
         match try engine.run_free("\"${t.cli}\" ${if on { "start" } else { "stop" }}", log, quit) {
-            .Ok(code) => if code == .Some(1u32) { last_line(std.sys.Fs.read_text(log) ?? "") } else { "" }
-            .Err(_) => "Não consegui abrir ${t.cli}."
+            .Ok(code) => if code == .Some(1u32) { last_line(std.sys.Fs.read_text(log) ?? "") } else { .Nothing }
+            .Err(_) => .CannotOpen(t.cli.clone())
         }
     } else {
-        "Este sistema usa o Docker que já está instalado."
+        .UsesSystemDocker
     }
 }
 
@@ -49,9 +49,14 @@ fn autostart_args(t: Tools, on: bool) -> Vec<str> {
     if on { ["add", RUN_KEY, "/v", "Blooder", "/t", "REG_SZ", "/d", "\"${t.app}\" vigia", "/f"] } else { ["delete", RUN_KEY, "/v", "Blooder", "/f"] }
 }
 
-fn set_autostart(t: Tools, on: bool) -> str needs { std.sys.Process } { call("reg.exe", autostart_args(t, on), REG_NS) }
+fn set_autostart(t: Tools, on: bool) -> words.Text needs { std.sys.Process } { call("reg.exe", autostart_args(t, on), REG_NS) }
 
-fn State.prefs(s: State) -> Prefs { Prefs { claro: !s.dark, motor: s.own, com_windows: s.autostart } }
+fn State.prefs(s: State) -> Prefs { Prefs { claro: !s.dark, motor: s.own, com_windows: s.autostart, idioma: s.lang.code() } }
+
+fn State.speak(mut s: State, lang: words.Lang) {
+    s.lang = lang
+    s.rebuild()
+}
 
 fn State.adopt(mut s: State, prefs: Prefs, can_own: bool, limits: engine.Config) {
     s.dark = !prefs.claro
@@ -64,7 +69,7 @@ fn State.adopt(mut s: State, prefs: Prefs, can_own: bool, limits: engine.Config)
 
 fn State.use_own(mut s: State, own: bool) {
     if !s.can_own || s.own == own || !(s.power is .Idle) { return }
-    s.lose("")
+    s.lose(.Nothing)
     s.own = own
     s.link = .Connecting
     s.selected = .None
@@ -78,7 +83,7 @@ fn State.use_own(mut s: State, own: bool) {
 
 fn State.switch_power(mut s: State, on: bool) {
     if !s.own || !(s.power is .Idle) { return }
-    s.alert = ""
+    s.alert = .Nothing
     s.power = if on { .Starting } else { .Stopping }
     s.outbox.push(.Power(on))
 }

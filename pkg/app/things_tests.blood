@@ -54,10 +54,10 @@ test "running an image needs both ports or none" {
     send(mut s, .PickThing("nginx:1"))
     send(mut s, .Typed { field: .RunHost, text: "8080" })
     send(mut s, .Run)
-    assert s.outbox.len() == 0u64 && s.alert != ""
+    assert s.outbox.len() == 0u64 && s.alert != .Nothing
     send(mut s, .Typed { field: .RunPort, text: "80" })
     send(mut s, .Run)
-    assert s.alert == "" && s.outbox.len() == 1u64 && s.outbox[0] is .Run { host: 8080u16, port: 80u16, .. }
+    assert s.alert == .Nothing && s.outbox.len() == 1u64 && s.outbox[0] is .Run { host: 8080u16, port: 80u16, .. }
     assert port_of("70000") is .None && port_of("0") is .None && port_of("a") is .None
 }
 
@@ -69,8 +69,8 @@ test "only one image is pulled at a time" {
     send(mut s, .StartPull)
     send(mut s, .StartPull)
     assert s.outbox.len() == 1u64
-    send(mut s, .Pulled("sem rede"))
-    assert s.pull is .None && s.alert == "sem rede" && s.form.pull != ""
+    send(mut s, .Pulled(words.raw("sem rede")))
+    assert s.pull is .None && s.alert == words.raw("sem rede") && s.form.pull != ""
 }
 
 test "log memory stays bounded and the search survives the cut" {
@@ -131,19 +131,16 @@ test "cleaning needs a confirmation for that same item" {
 }
 
 test "sizes are short" {
-    assert size_text(0u64) == "0 MB"
-    assert size_text(1u64) == "< 1 MB"
-    assert size_text(1024u64 * 1024u64 * 1536u64) == "1,5 GB"
+    assert size_text(0u64, .En) == "0 MB"
+    assert size_text(1u64, .En) == "< 1 MB"
+    assert size_text(1024u64 * 1024u64 * 1536u64, .En) == "1.5 GB" && size_text(1024u64 * 1024u64 * 1536u64, .Pt) == "1,5 GB"
+    assert percent(12.34, .En) == "12.3%" && percent(12.34, .Pt) == "12,3%"
 }
 
 test "dates are readable and an unset date reads as never" {
-    assert when_text("2026-12-28T22:14:22.164054048Z") == "2026-12-28 22:14:22 (UTC)"
-    assert when_text("0001-01-01T00:00:00Z") == "Nunca" && when_text("") == "Nunca"
-}
-
-test "one stopped container is not plural" {
-    assert stopped_text(1u64) == "1 parado"
-    assert stopped_text(0u64) == "0 parados"
+    assert when_text("2026-12-28T22:14:22.164054048Z", .En) == "2026-12-28 22:14:22 (UTC)"
+    assert when_text("2026-12-28T22:14:22.164054048Z", .Pt) == "28/12/2026 22:14:22 (UTC)"
+    assert when_text("0001-01-01T00:00:00Z", .Pt) == "Nunca" && when_text("", .En) == "Never"
 }
 
 test "a thing in use says who uses it, up to a limit" {
@@ -157,6 +154,13 @@ test "a thing in use says who uses it, up to a limit" {
     send(mut s, .Loaded(move list))
     let names = s.users_of(s.page.all[0])
     assert names.len() == MAX_USERS + 1u64
-    assert names[MAX_USERS] == "e mais 2"
+    assert names[MAX_USERS] == "and 2 more"
     assert s.users_of(s.page.all[1]).len() == 0u64
+}
+
+test "nameless images are named in each language and stay at the end" {
+    let list: Vec<Thing> = [thing(docker_api.NO_NAME, false), thing("nginx:1", false)]
+    std.slice.sort_by(mut list, by_name)
+    assert list[0].name == "nginx:1"
+    assert list[1].title(.En) == "no name" && list[1].title(.Pt) == "sem nome"
 }

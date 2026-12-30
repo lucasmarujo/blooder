@@ -107,18 +107,18 @@ fn nav(mut v: ui.View<Msg>, key: str, name: str, i: Icon, count: str, screen: Sc
     }
 }
 
-fn link_mark(mut v: ui.View<Msg>, link: Link, own: bool, p: Palette) {
+fn link_mark(mut v: ui.View<Msg>, link: Link, own: bool, p: Palette, l: words.Lang) {
     let engine = if own { "Blooder" } else { "Docker" }
-    let (text, ink): (str, ui.Color) = match link {
-        .Demo => ("Dados de exemplo", p.warn)
-        .Connecting => ("Conectando…", p.muted)
-        .Online => ("Motor: $engine", p.ok)
-        .Offline { .. } => ("$engine desligado", p.danger)
+    let (text, ink): (words.Text, ui.Color) = match link {
+        .Demo => (.SampleData, p.warn)
+        .Connecting => (.Connecting, p.muted)
+        .Online => (.EngineIs(engine.clone()), p.ok)
+        .Offline { .. } => (.EngineIsOff(engine.clone()), p.danger)
     }
     let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ink) })
     v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
     v.decorative()
-    label(mut v, "mode", text, 12.0, ui.FACE_REGULAR, p.muted)
+    label(mut v, "mode", text.say(l), 12.0, ui.FACE_REGULAR, p.muted)
 }
 
 fn sidebar(mut v: ui.View<Msg>, s: State, p: Palette) {
@@ -130,18 +130,18 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: Palette) {
             v.decorative()
             label(mut v, "name", "Blooder", 17.0, ui.FACE_SEMIBOLD, p.text)
         }
-        nav(mut v, "containers", "Containers", .Box, if s.is_listing() { "${s.containers.len()}" } else { "" }, .Containers, s, p)
-        nav(mut v, "images", "Imagens", .Layers, "", .Images, s, p)
-        nav(mut v, "volumes", "Volumes", .HardDrive, "", .Volumes, s, p)
-        nav(mut v, "networks", "Redes", .Network, "", .Networks, s, p)
-        nav(mut v, "disk", "Limpeza", .Trash, "", .Disk, s, p)
+        nav(mut v, "containers", s.say(.Containers), .Box, if s.is_listing() { "${s.containers.len()}" } else { "" }, .Containers, s, p)
+        nav(mut v, "images", s.say(.Images), .Layers, "", .Images, s, p)
+        nav(mut v, "volumes", s.say(.Volumes), .HardDrive, "", .Volumes, s, p)
+        nav(mut v, "networks", s.say(.Networks), .Network, "", .Networks, s, p)
+        nav(mut v, "disk", s.say(.Cleanup), .Trash, "", .Disk, s, p)
         v.space()
-        nav(mut v, "settings", "Ajustes", .Settings, "", .Settings, s, p)
+        nav(mut v, "settings", s.say(.Settings), .Settings, "", .Settings, s, p)
         let foot = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 0.0 } })
         v.row("foot", ui.Box { gap: 8.0, align: .Center, style: foot }) { mut v =>
-            link_mark(mut v, s.link, s.own, p)
+            link_mark(mut v, s.link, s.own, p, s.lang)
             v.space()
-            let (name, i): (str, Icon) = if s.dark { ("Usar tema claro", .Sun) } else { ("Usar tema escuro", .Moon) }
+            let (name, i): (str, Icon) = if s.dark { (s.say(.UseLight), .Sun) } else { (s.say(.UseDark), .Moon) }
             icon_button(mut v, "theme", name, i, p.muted, p, .ToggleTheme)
         }
     }
@@ -181,11 +181,11 @@ fn search_box(mut v: ui.View<Msg>, hint: str, s: State, p: Palette) {
 
 fn compose_box(mut v: ui.View<Msg>, s: State, p: Palette) {
     if s.composing.contains("") {
-        label(mut v, "wait", "Ligando o projeto…", 13.0, ui.FACE_MEDIUM, p.warn)
+        label(mut v, "wait", s.say(.StartingProject), 13.0, ui.FACE_MEDIUM, p.warn)
         return
     }
-    input(mut v, "compose", "Caminho do compose.yaml", s.form.compose, .Fixed { pt: 230.0 }, .Compose, p)
-    text_button(mut v, "compose-go", "Ligar projeto", p.raised, p.text, .Hug, .OpenCompose)
+    input(mut v, "compose", s.say(.ComposePath), s.form.compose, .Fixed { pt: 230.0 }, .Compose, p)
+    text_button(mut v, "compose-go", s.say(.StartProject), p.raised, p.text, .Hug, .OpenCompose)
 }
 
 fn header(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
@@ -193,19 +193,19 @@ fn header(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     v.col("header", ui.Box { h: .Fixed { pt: HEADER_H }, gap: 14.0, style: st }) { mut v =>
         let running = s.running()
         v.row("title-row", ui.Box { h: .Fixed { pt: 44.0 }, gap: 12.0, align: .Center }) { mut v =>
-            label(mut v, "title", "Containers", 24.0, ui.FACE_SEMIBOLD, p.text)
+            label(mut v, "title", s.say(.Containers), 24.0, ui.FACE_SEMIBOLD, p.text)
             v.describe_heading()
-            if s.is_listing() { label(mut v, "summary", "${running} rodando, ${stopped_text(s.containers.len() - running)}", 13.0, ui.FACE_REGULAR, p.muted) }
+            if s.is_listing() { label(mut v, "summary", s.say(.Counts { running, stopped: s.containers.len() - running }), 13.0, ui.FACE_REGULAR, p.muted) }
             v.space()
             if s.link is .Online && w >= COMPOSE_MIN_W { compose_box(mut v, s, p) }
         }
         v.row("tools", ui.Box { gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            search_box(mut v, "Buscar por nome, imagem ou projeto", s, p)
+            search_box(mut v, s.say(.SearchContainers), s, p)
             let rail = v.style(ui.Style { radius: 8.0, pad: ui.Insets.all(3.0), bg: .Some(p.raised) })
             v.row("filters", ui.Box { w: .Hug, gap: 2.0, style: rail }) { mut v =>
-                filter_tab(mut v, "all", "Todos", .All, s, p)
-                filter_tab(mut v, "running", "Rodando", .Running, s, p)
-                filter_tab(mut v, "stopped", "Parados", .Stopped, s, p)
+                filter_tab(mut v, "all", s.say(.All), .All, s, p)
+                filter_tab(mut v, "running", s.say(.Running), .Running, s, p)
+                filter_tab(mut v, "stopped", s.say(.StoppedOnes), .Stopped, s, p)
             }
         }
     }
@@ -222,34 +222,34 @@ fn Columns.fit(w: f32) -> Columns {
     Columns { name: std.f32.max(base, 80.0), cpu: false, ports: false }
 }
 
-fn total_title(mut v: ui.View<Msg>, key: str, title: str, total: str, w: f32, p: Palette) {
+fn total_title(mut v: ui.View<Msg>, key: str, title: str, total: str, w: f32, p: Palette, l: words.Lang) {
     v.col(key, ui.Box { w: .Fixed { pt: w }, gap: 1.0 }) { mut v =>
         cell(mut v, "title", title, w, p.muted)
         label(mut v, "total", total, 12.5, ui.FACE_SEMIBOLD, p.text)
-        v.describe_label("$title de todos os containers: $total")
+        v.describe_label(words.Text.TotalOf { title: title.clone(), total: total.clone() }.say(l))
     }
 }
 
-fn column_titles(mut v: ui.View<Msg>, cols: Columns, total: Option<Sample>, p: Palette) {
+fn column_titles(mut v: ui.View<Msg>, cols: Columns, total: Option<Sample>, p: Palette, l: words.Lang) {
     let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 10.0, top: 6.0, right: PAD + 10.0, bottom: 0.0 } })
     v.row("columns", ui.Box { h: .Fixed { pt: TITLES_H }, gap: 12.0, align: .Start, style: st }) { mut v =>
-        cell(mut v, "name", "Nome", cols.name, p.muted)
-        cell(mut v, "status", "Estado", STATUS_W, p.muted)
+        cell(mut v, "name", words.Text.Name.say(l), cols.name, p.muted)
+        cell(mut v, "status", words.Text.Status.say(l), STATUS_W, p.muted)
         if cols.cpu {
             let (cpu, memory): (str, str) = match total {
-                .Some(sum) => (percent(sum.cpu), megabytes(sum.memory_mb))
+                .Some(sum) => (percent(sum.cpu, l), megabytes(sum.memory_mb))
                 .None => ("…", "…")
             }
-            total_title(mut v, "cpu", "CPU", cpu, CPU_W, p)
-            total_title(mut v, "memory", "Memória", memory, MEMORY_W, p)
+            total_title(mut v, "cpu", "CPU", cpu, CPU_W, p, l)
+            total_title(mut v, "memory", words.Text.Memory.say(l), memory, MEMORY_W, p, l)
         }
-        if cols.ports { cell(mut v, "ports", "Portas", PORTS_W, p.muted) }
+        if cols.ports { cell(mut v, "ports", words.Text.Ports.say(l), PORTS_W, p.muted) }
     }
     let line = v.style(ui.Style { bg: .Some(p.line) })
     v.rect("columns-line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
 }
 
-fn status_mark(mut v: ui.View<Msg>, st: docker_api.Status, busy: bool, w: ui.Sizing, p: Palette) {
+fn status_mark(mut v: ui.View<Msg>, st: docker_api.Status, busy: bool, w: ui.Sizing, p: Palette, l: words.Lang) {
     let ink = if busy { p.warn } else { p.status(st) }
     v.row("status", ui.Box { w, gap: 7.0, align: .Center }) { mut v =>
         let dot = if st is .Stopped && !busy {
@@ -258,24 +258,24 @@ fn status_mark(mut v: ui.View<Msg>, st: docker_api.Status, busy: bool, w: ui.Siz
             v.style(ui.Style { corners: .Circle, bg: .Some(ink) })
         }
         v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
-        label(mut v, "label", if busy { "Aguarde…" } else { status_label(st) }, 12.5, ui.FACE_MEDIUM, ink)
+        label(mut v, "label", if busy { words.Text.Wait.say(l) } else { status_label(st).say(l) }, 12.5, ui.FACE_MEDIUM, ink)
     }
 }
 
 fn project_tools(mut v: ui.View<Msg>, project: Project, s: State, p: Palette) {
     let name = project.name.clone()
     if s.composing.contains(name) {
-        label(mut v, "wait", "Aguarde…", 12.0, ui.FACE_MEDIUM, p.warn)
+        label(mut v, "wait", s.say(.Wait), 12.0, ui.FACE_MEDIUM, p.warn)
         return
     }
     if s.ask_down == name {
-        text_button(mut v, "cancel", "Cancelar", p.raised, p.text, .Hug, .CancelRemove)
-        text_button(mut v, "down", "Apagar containers", ui.Color.over_srgb(p.bg, p.danger, 0.16), p.danger, .Hug, .Compose { name, action: .Down })
+        text_button(mut v, "cancel", s.say(.Cancel), p.raised, p.text, .Hug, .CancelRemove)
+        text_button(mut v, "down", s.say(.DeleteContainers), ui.Color.over_srgb(p.bg, p.danger, 0.16), p.danger, .Hug, .Compose { name, action: .Down })
         return
     }
-    if project.running < project.total { icon_button(mut v, "up", "Ligar o projeto $name", .Play, p.ok, p, .Compose { name: name.clone(), action: .Up }) }
-    if project.running > 0u64 { icon_button(mut v, "stop", "Parar o projeto $name", .Square, p.muted, p, .Compose { name: name.clone(), action: .Stop }) }
-    icon_button(mut v, "ask-down", "Derrubar o projeto $name", .Trash, p.muted, p, .AskDown(name))
+    if project.running < project.total { icon_button(mut v, "up", s.say(.StartProjectNamed(name.clone())), .Play, p.ok, p, .Compose { name: name.clone(), action: .Up }) }
+    if project.running > 0u64 { icon_button(mut v, "stop", s.say(.StopProjectNamed(name.clone())), .Square, p.muted, p, .Compose { name: name.clone(), action: .Stop }) }
+    icon_button(mut v, "ask-down", s.say(.TakeDownProject(name.clone())), .Trash, p.muted, p, .AskDown(name))
 }
 
 fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
@@ -283,11 +283,11 @@ fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
     let st = v.style(ui.Style { pad: ui.Insets { left: PAD + 6.0, top: 8.0, right: PAD, bottom: 0.0 }, hover_bg: .Some(p.wash(0.03)), focus_for: v.scope_id().index(ix) })
     v.row_ix(ix, ui.Box { h: .Fixed { pt: GROUP_H }, gap: 8.0, align: .Center, style: st }) { mut v =>
         v.on_click(.ToggleProject(at))
-        v.describe_label(project.name)
+        v.describe_label(project.title(s.lang))
         v.describe(if project.open { ui.EXPANDED } else { 0u8 }, "")
         icon(mut v, "chevron", if project.open { .ChevronDown } else { .ChevronRight }, 14.0, p.muted)
-        label(mut v, "name", project.name, 13.0, ui.FACE_SEMIBOLD, p.text)
-        label(mut v, "count", "${project.running} de ${project.total} rodando", 12.0, ui.FACE_REGULAR, p.muted)
+        label(mut v, "name", project.title(s.lang), 13.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "count", s.say(.RunningOf { running: project.running, total: project.total }), 12.0, ui.FACE_REGULAR, p.muted)
         v.space()
         if s.link is .Online && project.name != NO_PROJECT { project_tools(mut v, project, s, p) }
     }
@@ -295,17 +295,17 @@ fn group_row(mut v: ui.View<Msg>, ix: u64, at: u64, s: State, p: Palette) {
 
 fn order(c: Container, action: docker_api.Action) -> Msg { .Act { id: c.id.clone(), action } }
 
-fn run_button(mut v: ui.View<Msg>, c: Container, p: Palette) {
+fn run_button(mut v: ui.View<Msg>, c: Container, p: Palette, l: words.Lang) {
     if c.status.is_active() {
-        icon_button(mut v, "run", "Parar ${c.name}", .Square, p.muted, p, order(c, .Stop))
+        icon_button(mut v, "run", words.Text.StopNamed(c.name.clone()).say(l), .Square, p.muted, p, order(c, .Stop))
     } else if c.status is .Paused {
-        icon_button(mut v, "run", "Continuar ${c.name}", .Play, p.ok, p, order(c, .Resume))
+        icon_button(mut v, "run", words.Text.ResumeNamed(c.name.clone()).say(l), .Play, p.ok, p, order(c, .Resume))
     } else {
-        icon_button(mut v, "run", "Iniciar ${c.name}", .Play, p.ok, p, order(c, .Start))
+        icon_button(mut v, "run", words.Text.StartNamed(c.name.clone()).say(l), .Play, p.ok, p, order(c, .Start))
     }
 }
 
-fn cpu_text(c: Container) -> str { match c.cpu { .Some(n) => percent(n), .None => "…" } }
+fn cpu_text(c: Container, l: words.Lang) -> str { match c.cpu { .Some(n) => percent(n, l), .None => "…" } }
 
 fn memory_text(c: Container) -> str { match c.memory_mb { .Some(n) => megabytes(n), .None => "…" } }
 
@@ -324,24 +324,24 @@ fn item_row(mut v: ui.View<Msg>, ix: u64, at: u64, cols: Columns, s: State, p: P
         v.row("line", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
             v.on_click(.Pick(c.id.clone()))
             v.describe_label(c.name)
-            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if c.busy { "Aguarde…" } else { status_label(c.status) })
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if c.busy { s.say(.Wait) } else { s.say(status_label(c.status)) })
             v.col("name", ui.Box { w: .Fixed { pt: cols.name }, gap: 2.0 }) { mut v =>
                 let name = fit(mut v, c.name, ui.Font.sized(13.5, ui.FACE_MEDIUM), cols.name)
                 let image = fit(mut v, c.image, ui.Font.sized(12.0, ui.FACE_REGULAR), cols.name)
                 label(mut v, "title", name, 13.5, ui.FACE_MEDIUM, p.text)
                 label(mut v, "image", image, 12.0, ui.FACE_REGULAR, p.muted)
             }
-            status_mark(mut v, c.status, c.busy, .Fixed { pt: STATUS_W }, p)
+            status_mark(mut v, c.status, c.busy, .Fixed { pt: STATUS_W }, p, s.lang)
             let live = c.status.is_active()
             if cols.cpu {
-                cell(mut v, "cpu", if live { cpu_text(c) } else { "–" }, CPU_W, if live { p.text } else { p.muted })
+                cell(mut v, "cpu", if live { cpu_text(c, s.lang) } else { "–" }, CPU_W, if live { p.text } else { p.muted })
                 cell(mut v, "memory", if live { memory_text(c) } else { "–" }, MEMORY_W, if live { p.text } else { p.muted })
             }
             if cols.ports { cell(mut v, "ports", if c.ports == "" { "–" } else { c.ports }, PORTS_W, p.muted) }
             v.row("actions", ui.Box { w: .Fixed { pt: ACTIONS_W }, gap: 4.0 }) { mut v =>
                 if !c.busy {
-                    run_button(mut v, c, p)
-                    if live { icon_button(mut v, "restart", "Reiniciar ${c.name}", .RotateCw, p.muted, p, order(c, .Restart)) }
+                    run_button(mut v, c, p, s.lang)
+                    if live { icon_button(mut v, "restart", s.say(.RestartNamed(c.name.clone())), .RotateCw, p.muted, p, order(c, .Restart)) }
                 }
             }
         }
@@ -359,7 +359,7 @@ fn rail_target(ev: ui.DragEvent, grab: f32, scroll: f32, content_h: f32, view_h:
     if at >= top && at <= top + thumb { scroll } else { (at - thumb / 2.0) * ratio }
 }
 
-fn rail(mut v: ui.View<Msg>, grab: f32, scroll: f32, content_h: f32, view_h: f32, p: Palette) {
+fn rail(mut v: ui.View<Msg>, grab: f32, scroll: f32, content_h: f32, view_h: f32, p: Palette, l: words.Lang) {
     if content_h <= view_h { return }
     let thumb = std.f32.max(THUMB_MIN, view_h * view_h / content_h)
     let y = scroll / (content_h - view_h) * (view_h - thumb)
@@ -368,7 +368,7 @@ fn rail(mut v: ui.View<Msg>, grab: f32, scroll: f32, content_h: f32, view_h: f32
     v.key(.Home, ui.Mods {}, .Rail { start: false, to: 0.0, view_h })
     v.key(.End, ui.Mods {}, .Rail { start: false, to: content_h, view_h })
     v.col("rail", ui.Box { w: .Fixed { pt: SCROLLBAR_W }, h: .Fill }) { mut v =>
-        v.describe_label("Barra de rolagem")
+        v.describe_label(words.Text.ScrollBar.say(l))
         let owner = v.scope_id()
         v.on_drag { ev => if ev.kind is .Start || ev.kind is .Move { .Some(.Rail { start: ev.kind is .Start, to: rail_target(ev, grab, scroll, content_h, view_h), view_h }) } else { .None } }
         v.spacer("above", .Fill, .Fixed { pt: y })
@@ -385,10 +385,10 @@ fn notice(mut v: ui.View<Msg>, title: str, detail: str, p: Palette) {
 }
 
 fn banner(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
-    if s.alert != "" { alert(mut v, s.alert, p.danger, w, p) } else if s.note != "" { alert(mut v, s.note, p.ok, w, p) }
+    if s.alert != .Nothing { alert(mut v, s.say(s.alert), p.danger, w, p, s.lang) } else if s.note != .Nothing { alert(mut v, s.say(s.note), p.ok, w, p, s.lang) }
 }
 
-fn alert(mut v: ui.View<Msg>, text: str, ink: ui.Color, w: f32, p: Palette) {
+fn alert(mut v: ui.View<Msg>, text: str, ink: ui.Color, w: f32, p: Palette, l: words.Lang) {
     let outer = v.style(ui.Style { pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 8.0 } })
     v.row("alert", ui.Box { h: .Fixed { pt: ALERT_H }, style: outer }) { mut v =>
         let st = v.style(ui.Style { radius: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 4.0, bottom: 0.0 }, bg: .Some(ui.Color.over_srgb(p.bg, ink, 0.12)) })
@@ -398,48 +398,48 @@ fn alert(mut v: ui.View<Msg>, text: str, ink: ui.Color, w: f32, p: Palette) {
             label(mut v, "text", shown, 13.0, ui.FACE_MEDIUM, ink)
             v.describe_label(text)
             v.space()
-            icon_button(mut v, "close", "Fechar aviso", .X, ink, p, .CloseAlert)
+            icon_button(mut v, "close", words.Text.CloseNotice.say(l), .X, ink, p, .CloseAlert)
         }
     }
 }
 
 fn power_button(mut v: ui.View<Msg>, s: State, p: Palette) {
     match s.power {
-        .Starting => label(mut v, "wait", "Ligando…", 13.0, ui.FACE_REGULAR, p.muted)
-        .Stopping => label(mut v, "wait", "Desligando…", 13.0, ui.FACE_REGULAR, p.muted)
-        .Idle => if s.link is .Online { text_button(mut v, "off", "Desligar motor", p.raised, p.text, .Hug, .Power(false)) } else { text_button(mut v, "on", "Ligar motor", p.raised, p.ok, .Hug, .Power(true)) }
+        .Starting => label(mut v, "wait", s.say(.TurningOn), 13.0, ui.FACE_REGULAR, p.muted)
+        .Stopping => label(mut v, "wait", s.say(.TurningOff), 13.0, ui.FACE_REGULAR, p.muted)
+        .Idle => if s.link is .Online { text_button(mut v, "off", s.say(.TurnOff), p.raised, p.text, .Hug, .Power(false)) } else { text_button(mut v, "on", s.say(.TurnOn), p.raised, p.ok, .Hug, .Power(true)) }
     }
 }
 
-fn own_offline(mut v: ui.View<Msg>, s: State, reason: str, p: Palette) {
-    let (title, detail): (str, str) = if s.power is .Starting { ("Ligando o motor…", "Na primeira vez ele baixa até 234 MB. Depois leva uns 3 segundos.") } else if !s.own { ("Não consegui falar com o Docker", "${reason} Vou continuar tentando.") } else if s.alert != "" { ("O motor não ligou", s.alert.clone()) } else { ("O motor está desligado", "Seus containers e dados continuam guardados.") }
+fn own_offline(mut v: ui.View<Msg>, s: State, reason: words.Text, p: Palette) {
+    let (title, detail): (str, str) = if s.power is .Starting { (s.say(.TurningOnEngine), s.say(.FirstStart)) } else if !s.own { (s.say(.CannotReachDocker), s.say(.KeepTrying(s.say(reason)))) } else if s.alert != .Nothing { (s.say(.EngineDidNotStart), s.say(s.alert)) } else { (s.say(.EngineIsDown), s.say(.DataIsSafe)) }
     v.col("own-notice", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
         label(mut v, "title", title, 16.0, ui.FACE_SEMIBOLD, p.text)
         label(mut v, "detail", detail, 13.0, ui.FACE_REGULAR, p.muted)
         if s.own {
             if s.power is .Idle { power_button(mut v, s, p) }
-        } else { text_button(mut v, "own", "Usar o motor do Blooder", p.raised, p.text, .Hug, .UseOwn(true)) }
+        } else { text_button(mut v, "own", s.say(.UseBlooderEngine), p.raised, p.text, .Hug, .UseOwn(true)) }
     }
 }
 
-fn advice(mut v: ui.View<Msg>, help: docker_api.Help, copied: bool, p: Palette) {
+fn advice(mut v: ui.View<Msg>, help: docker_api.Help, copied: bool, p: Palette, l: words.Lang) {
     v.col("advice", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
-        label(mut v, "title", help.title, 16.0, ui.FACE_SEMIBOLD, p.text)
-        label(mut v, "detail", help.detail, 13.0, ui.FACE_REGULAR, p.muted)
+        label(mut v, "title", help.title.say(l), 16.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "detail", help.detail.say(l), 13.0, ui.FACE_REGULAR, p.muted)
         let st = v.style(ui.Style { bg: .Some(p.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
         v.row("command", ui.Box { style: st }) { mut v => label(mut v, "text", help.command, 13.0, ui.FACE_MONO, p.text) }
-        text_button(mut v, "copy", if copied { "Copiado" } else { "Copiar" }, p.brand, white(), .Hug, .CopyAdvice)
+        text_button(mut v, "copy", if copied { words.Text.Copied.say(l) } else { words.Text.Copy.say(l) }, p.brand, white(), .Hug, .CopyAdvice)
     }
 }
 
 fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
     match s.link {
         .Connecting => {
-            notice(mut v, "Conectando ao Docker…", "Isso costuma ser rápido.", p)
+            notice(mut v, s.say(.ConnectingToDocker), s.say(.UsuallyQuick), p)
             true
         }
         .Offline { reason } => {
-            if s.advice is .Some(help) { advice(mut v, help, s.copied, p) } else if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, "Não consegui falar com o Docker", "${reason} Vou continuar tentando.", p) }
+            if s.advice is .Some(help) { advice(mut v, help, s.copied, p, s.lang) } else if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, s.say(.CannotReachDocker), s.say(.KeepTrying(s.say(reason))), p) }
             true
         }
         _ => false
@@ -451,13 +451,13 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     if offline(mut v, s, p) { return }
     banner(mut v, s, w, p)
     let cols = Columns.fit(w)
-    column_titles(mut v, cols, s.total(), p)
+    column_titles(mut v, cols, s.total(), p, s.lang)
     if s.containers.len() == 0u64 {
-        notice(mut v, "Nenhum container ainda", "Quando você criar um, ele aparece aqui sozinho.", p)
+        notice(mut v, s.say(.NoContainers), s.say(.ContainersWillShow), p)
         return
     }
     if s.rows.len() == 0u64 {
-        notice(mut v, "Nada por aqui", "Nenhum container combina com a busca e o filtro.", p)
+        notice(mut v, s.say(.NothingHere), s.say(.NoMatchFilter), p)
         return
     }
     let view_h = std.f32.max(0.0, v.height() - HEADER_H - TITLES_H - 1.0 - s.banner_h())
@@ -471,12 +471,12 @@ fn containers(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
                 }
             }
         }
-        rail(mut v, s.grab, s.clamped(s.scroll, view_h), s.content_h, view_h, p)
+        rail(mut v, s.grab, s.clamped(s.scroll, view_h), s.content_h, view_h, p, s.lang)
     }
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
         if e.kind is .Wheel { dy, .. } { .Send(.Scroll { dy, view_h }) } else { .Pass }
     }
-    v.describe_label("Lista de containers")
+    v.describe_label(s.say(.ContainerList))
 }
 
 fn plot_y(value: f32, top: f32, h: f32) -> f32 { h - 2.0 - std.f32.min(1.0, value / top) * (h - 4.0) }
@@ -537,49 +537,49 @@ fn detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
                 let name = fit(mut v, c.name, ui.Font.sized(17.0, ui.FACE_SEMIBOLD), DETAIL_W - 80.0)
                 label(mut v, "name", name, 17.0, ui.FACE_SEMIBOLD, p.text)
                 v.describe_heading()
-                status_mark(mut v, c.status, c.busy, .Hug, p)
+                status_mark(mut v, c.status, c.busy, .Hug, p, s.lang)
             }
-            icon_button(mut v, "close", "Fechar detalhes", .X, p.muted, p, .Close)
+            icon_button(mut v, "close", s.say(.CloseDetails), .X, p.muted, p, .Close)
         }
         v.row("actions", ui.Box { h: .Fixed { pt: CONTROL }, gap: 8.0, align: .Center }) { mut v =>
             let white = ui.Color.from_rgb(0xffffffu32, 1.0)
             if c.busy {
-                label(mut v, "wait", "O Docker está trabalhando…", 13.0, ui.FACE_REGULAR, p.muted)
+                label(mut v, "wait", s.say(.DockerWorking), 13.0, ui.FACE_REGULAR, p.muted)
             } else if live {
-                text_button(mut v, "run", "Parar", p.raised, p.text, .Fill, order(c, .Stop))
-                text_button(mut v, "restart", "Reiniciar", p.raised, p.text, .Fill, order(c, .Restart))
+                text_button(mut v, "run", s.say(.Stop), p.raised, p.text, .Fill, order(c, .Stop))
+                text_button(mut v, "restart", s.say(.Restart), p.raised, p.text, .Fill, order(c, .Restart))
             } else if c.status is .Paused {
-                text_button(mut v, "run", "Continuar", p.brand, white, .Fill, order(c, .Resume))
+                text_button(mut v, "run", s.say(.Resume), p.brand, white, .Fill, order(c, .Resume))
             } else {
-                text_button(mut v, "run", "Iniciar", p.brand, white, .Fill, order(c, .Start))
+                text_button(mut v, "run", s.say(.Start), p.brand, white, .Fill, order(c, .Start))
             }
         }
         v.row("open", ui.Box { h: .Fixed { pt: CONTROL }, gap: 8.0 }) { mut v =>
-            text_button(mut v, "logs", "Ver logs", p.raised, p.text, .Fill, .Show(.Logs))
-            text_button(mut v, "terminal", "Terminal", p.raised, p.text, .Fill, .Show(.Terminal))
-            text_button(mut v, "details", "Detalhes", p.raised, p.text, .Fill, .Show(.Details))
+            text_button(mut v, "logs", s.say(.ViewLogs), p.raised, p.text, .Fill, .Show(.Logs))
+            text_button(mut v, "terminal", s.say(.Terminal), p.raised, p.text, .Fill, .Show(.Terminal))
+            text_button(mut v, "details", s.say(.Details), p.raised, p.text, .Fill, .Show(.Details))
         }
         if live {
             let samples = s.samples(at)
-            chart(mut v, "cpu", "CPU", cpu_text(c), [x.cpu for x in samples], p.info, p)
-            chart(mut v, "memory", "Memória", memory_text(c), [x.memory_mb for x in samples], p.ok, p)
+            chart(mut v, "cpu", "CPU", cpu_text(c, s.lang), [x.cpu for x in samples], p.info, p)
+            chart(mut v, "memory", s.say(.Memory), memory_text(c), [x.memory_mb for x in samples], p.ok, p)
         }
         v.col("facts", ui.Box {}) { mut v =>
-            fact(mut v, "image", "Imagem", c.image, p)
-            fact(mut v, "project", "Projeto", s.projects[c.project].name, p)
-            fact(mut v, "ports", "Portas", if c.ports == "" { "Nenhuma" } else { c.ports }, p)
+            fact(mut v, "image", s.say(.Image), c.image, p)
+            fact(mut v, "project", s.say(.Project), s.projects[c.project].title(s.lang), p)
+            fact(mut v, "ports", s.say(.Ports), if c.ports == "" { s.say(.NoPorts) } else { c.ports }, p)
         }
         v.space()
         if c.busy || live || c.status is .Paused {
-            label(mut v, "keep", "Para remover, pare o container antes.", 12.5, ui.FACE_REGULAR, p.muted)
+            label(mut v, "keep", s.say(.StopFirst), 12.5, ui.FACE_REGULAR, p.muted)
         } else if s.confirm_remove {
-            label(mut v, "ask", "Remover este container de vez?", 13.0, ui.FACE_MEDIUM, p.text)
+            label(mut v, "ask", s.say(.AskRemoveContainer), 13.0, ui.FACE_MEDIUM, p.text)
             v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
-                text_button(mut v, "cancel", "Cancelar", p.raised, p.text, .Fill, .CancelRemove)
-                text_button(mut v, "remove", "Remover", ui.Color.over_srgb(p.side, p.danger, 0.16), p.danger, .Fill, order(c, .Remove))
+                text_button(mut v, "cancel", s.say(.Cancel), p.raised, p.text, .Fill, .CancelRemove)
+                text_button(mut v, "remove", s.say(.Remove), ui.Color.over_srgb(p.side, p.danger, 0.16), p.danger, .Fill, order(c, .Remove))
             }
         } else {
-            text_button(mut v, "ask-remove", "Remover container", ui.Color.clear(), p.danger, .Fill, .AskRemove)
+            text_button(mut v, "ask-remove", s.say(.RemoveContainer), ui.Color.clear(), p.danger, .Fill, .AskRemove)
         }
     }
 }

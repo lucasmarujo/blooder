@@ -31,6 +31,6 @@ test "a copy with another size or missing is wrong" {
 }
 
 test "the list shows sizes and how to copy" {
-    let text = haul_text(desktop())
+    let text = haul_text(desktop(), .Pt)
     assert text.contains("dados  30 B") && text.contains("f00d  5 B  (sem nome)") && text.contains("web:1") && text.contains("blooder import volumes")
 }

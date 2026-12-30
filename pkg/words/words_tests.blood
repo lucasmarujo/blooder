@@ -1,0 +1,68 @@
+namespace words
+
+test "a file from before the languages keeps Portuguese, and no file means no choice yet" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        assert chosen("/cfg") is .None && chosen("") is .None
+        std.sys.write_text("/cfg/ajustes.json", "{\"claro\":true,\"motor\":true,\"com_windows\":false}")?
+        assert chosen("/cfg") == .Some(Lang.Pt)
+        std.sys.write_text("/cfg/ajustes.json", "{\"idioma\":\"en\"}")?
+        assert chosen("/cfg") == .Some(Lang.En)
+        std.sys.write_text("/cfg/ajustes.json", "{broken")?
+        assert chosen("/cfg") is .None
+    }
+}
+
+test "English is the fallback for a language we do not have" {
+    assert Lang.of("pt_BR.UTF-8") is .Pt && Lang.of("PT") is .Pt
+    assert Lang.of("es_ES") is .En && Lang.of("C") is .En && Lang.of("") is .En
+    for l in LANGS { assert Lang.of(l.code()) == l }
+}
+
+test "Windows in Portuguese starts in Portuguese, any other in English" {
+    assert of_windows(1046u16) is .Pt && of_windows(2070u16) is .Pt
+    assert of_windows(1033u16) is .En && of_windows(3082u16) is .En
+}
+
+test "dates follow the language" {
+    assert Lang.En.date("2026-12-28 22:14") == "2026-12-28 22:14" && Lang.Pt.date("2026-12-28 22:14") == "28/12/2026 22:14"
+    assert Lang.Pt.date("") == ""
+}
+
+test "numbers follow the language" {
+    assert Lang.En.tenths(15u64) == "1.5" && Lang.Pt.tenths(15u64) == "1,5"
+}
+
+test "plurals follow the language" {
+    assert Text.Counts { running: 0u64, stopped: 1u64 }.say(.En) == "0 running, 1 stopped"
+    assert Text.Counts { running: 0u64, stopped: 1u64 }.say(.Pt) == "0 rodando, 1 parado"
+    assert Text.Counts { running: 2u64, stopped: 0u64 }.say(.Pt) == "2 rodando, 0 parados"
+    assert Text.UsedBy(1u64).say(.En) == "1 container" && Text.UsedBy(3u64).say(.En) == "3 containers"
+}
+
+test "words from Docker pass through, and nothing stays nothing" {
+    for l in LANGS {
+        assert raw("port is taken").say(l) == "port is taken"
+        assert raw("") is .Nothing && Text.Nothing.say(l) == ""
+    }
+}
+
+priv fn keys_of(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in std.text.split(source, "\n") {
+        let clean = line.trim()
+        if !clean.starts_with(".") || clean.starts_with(".Nothing ") { continue }
+        let parts = std.text.split(clean, " => ")
+        assert parts.len() == 2u64 && parts[1].trim() != "\"\""
+        out.push(parts[0].clone())
+    }
+    out
+}
+
+test "every text exists and is not empty in every language" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let english = keys_of(std.sys.Fs.read_text("pkg/words/english.blood")?)
+        assert english.len() > 200u64
+        assert keys_of(std.sys.Fs.read_text("pkg/words/portuguese.blood")?) == english
+    }
+}

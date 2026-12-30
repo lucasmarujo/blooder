@@ -30,7 +30,7 @@ const READ_BYTES: u64 = 1048576u64
 const MAX_REASON: u64 = 300u64
 const LOG_LINES: str = "20"
 
-pub struct Trouble { pub message: str }
+pub struct Trouble { pub message: words.Text }
 
 pub struct Places { pub shipped: str, pub home: str, pub plugins: str }
 
@@ -40,15 +40,15 @@ pub const STEPS: [Step; 7] = [.CheckWsl, .GetLinux, .GetEngine, .MakeLinux, .Ins
 
 @derive(Copy, Eq, Show) pub enum Installed { No, Old, Yes }
 
-pub fn Step.text(s: Step) -> str {
+pub fn Step.text(s: Step) -> words.Text {
     match s {
-        .CheckWsl => "Procurando o WSL"
-        .GetLinux => "Baixando o Linux pequeno (4 MB)"
-        .GetEngine => "Baixando o motor (79 MB)"
-        .MakeLinux => "Criando o Linux do Blooder"
-        .Install => "Instalando o motor"
-        .GetCommands => "Preparando os comandos do Blooder (na primeira vez baixa até 154 MB)"
-        .Context => "Avisando o comando docker"
+        .CheckWsl => .StepCheckWsl
+        .GetLinux => .StepGetLinux
+        .GetEngine => .StepGetEngine
+        .MakeLinux => .StepMakeLinux
+        .Install => .StepInstall
+        .GetCommands => .StepGetCommands
+        .Context => .StepContext
     }
 }
 
@@ -110,9 +110,9 @@ fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Proces
     try { std.sys.Process.run(cmd)?.stdout } catch {
         std.sys.Nonzero { output } => {
             let said = short(output.stderr)
-            fail Trouble { message: if said == "" { short(output.stdout) } else { said } }
+            fail Trouble { message: words.raw(if said == "" { short(output.stdout) } else { said }) }
         }
-        std.sys.IoError { kind, .. } => fail Trouble { message: if kind is .TimedOut { "$program demorou demais." } else { "Não consegui abrir $program." } }
+        std.sys.IoError { kind, .. } => fail Trouble { message: if kind is .TimedOut { .TookTooLong(program.clone()) } else { .CannotOpen(program.clone()) } }
     }
 }
 
@@ -161,31 +161,31 @@ fn sum_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 fn fetch(p: Places, name: str, url: str, sum: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     let path = std.path.join(p.cache(), name)
     if (try sum_of(path)) is .Ok(have) { if have == sum { return } }
-    if (try std.sys.Fs.make_dir_all(p.cache())) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.cache()}." } }
+    if (try std.sys.Fs.make_dir_all(p.cache())) is .Err(_) { fail Trouble { message: .CannotMakeFolder(p.cache()) } }
     let part = "$path.part"
     let _ = run("curl.exe", ["--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--output", part.clone(), url.clone()], SLOW_S)?
     let got = try sum_of(part)
     if got is .Ok(have) && have == sum {
-        if (try std.sys.Fs.rename(part, path)) is .Err(_) { fail Trouble { message: "Não consegui guardar $name." } }
+        if (try std.sys.Fs.rename(part, path)) is .Err(_) { fail Trouble { message: .CannotSave(name.clone()) } }
         return
     }
-    if (try std.sys.Fs.remove(part)) is .Err(_) { fail Trouble { message: "$name veio diferente do esperado e não consegui apagar $part." } }
-    fail Trouble { message: "$name veio diferente do esperado. Nada foi instalado." }
+    if (try std.sys.Fs.remove(part)) is .Err(_) { fail Trouble { message: .WrongFileStuck { name: name.clone(), part } } }
+    fail Trouble { message: .WrongFile(name.clone()) }
 }
 
 priv fn ship(p: Places) needs { std.sys.Fs } fails { Trouble } {
     for name in SHIPPED {
         let from = std.path.join(p.shipped, name)
-        if (try std.sys.Fs.copy_file_with(from, std.path.join(p.cache(), name), std.sys.CopyOptions {})) is .Err(_) { fail Trouble { message: "Falta o arquivo $from. Instale o Blooder de novo." } }
+        if (try std.sys.Fs.copy_file_with(from, std.path.join(p.cache(), name), std.sys.CopyOptions {})) is .Err(_) { fail Trouble { message: .MissingFile(from) } }
     }
 }
 
 priv fn bring(p: Places, name: str, url: str, sum: str, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     let to = std.path.join(folder, name)
     if std.sys.Fs.exists(to) ?? false { return }
-    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta $folder." } }
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { fail Trouble { message: .CannotMakeFolder(folder.clone()) } }
     fetch(p, name, url, sum)?
-    if (try std.sys.Fs.rename(std.path.join(p.cache(), name), to)) is .Err(_) { fail Trouble { message: "Não consegui guardar $to." } }
+    if (try std.sys.Fs.rename(std.path.join(p.cache(), name), to)) is .Err(_) { fail Trouble { message: .CannotSave(to) } }
 }
 
 fn from_windows(found: str, name: str) -> str {
@@ -196,14 +196,14 @@ fn from_windows(found: str, name: str) -> str {
 fn lend(p: Places, name: str) needs { std.sys.Fs } fails { Trouble } {
     let to = std.path.join(p.plugins, name)
     if std.sys.Fs.exists(to) ?? false { return }
-    if (try std.sys.Fs.make_dir_all(p.plugins)) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.plugins}." } }
-    if (try std.sys.Fs.copy_file_with(std.path.join(p.commands(), name), to, std.sys.CopyOptions {})) is .Err(_) { fail Trouble { message: "Não consegui guardar $to." } }
+    if (try std.sys.Fs.make_dir_all(p.plugins)) is .Err(_) { fail Trouble { message: .CannotMakeFolder(p.plugins.clone()) } }
+    if (try std.sys.Fs.copy_file_with(std.path.join(p.commands(), name), to, std.sys.CopyOptions {})) is .Err(_) { fail Trouble { message: .CannotSave(to) } }
 }
 
 priv fn get_commands(p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     if !(std.sys.Fs.exists(std.path.join(p.commands(), DOCKER)) ?? false) {
         fetch(p, COMMAND_FILE, COMMAND_URL, COMMAND_SUM)?
-        if (try std.sys.Fs.make_dir_all(p.commands())) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.commands()}." } }
+        if (try std.sys.Fs.make_dir_all(p.commands())) is .Err(_) { fail Trouble { message: .CannotMakeFolder(p.commands()) } }
         let zip = std.path.join(p.cache(), COMMAND_FILE)
         let tar = from_windows(run("where.exe", ["$$PATH:$TAR"], QUICK_S)?, TAR)
         let _ = run(tar, ["-xf", zip.clone(), "-C", p.commands(), "--strip-components", "1", "docker/$DOCKER"], SLOW_S)?
@@ -227,12 +227,12 @@ priv fn drop_commands(p: Places) needs { std.sys.Fs } {
 pub fn Step.run(s: Step, p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     match s {
         .CheckWsl => {
-            if (try run("wsl.exe", ["--version"], QUICK_S)) is .Err(_) { fail Trouble { message: "Falta o WSL, o Linux do Windows. Abra o PowerShell como administrador, rode: wsl --install --no-distribution e reinicie o computador." } }
+            if (try run("wsl.exe", ["--version"], QUICK_S)) is .Err(_) { fail Trouble { message: .MissingWsl } }
         }
         .GetLinux => if !has_distro()? { fetch(p, ROOT_FILE, ROOT_URL, ROOT_SUM)? }
         .GetEngine => fetch(p, BUNDLE_FILE, BUNDLE_URL, BUNDLE_SUM)?
         .MakeLinux => if !has_distro()? {
-            if (try std.sys.Fs.make_dir_all(p.disk())) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.disk()}." } }
+            if (try std.sys.Fs.make_dir_all(p.disk())) is .Err(_) { fail Trouble { message: .CannotMakeFolder(p.disk()) } }
             let _ = run("wsl.exe", ["--import", DISTRO, p.disk(), std.path.join(p.cache(), ROOT_FILE), "--version", "2"], SLOW_S)?
         }
         .Install => {

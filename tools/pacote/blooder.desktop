@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Blooder
-Comment=Containers do Docker, leve e nativo
+Comment=Docker containers, light and native
+Comment[pt_BR]=Containers do Docker, leve e nativo
 Exec=/usr/lib/blooder/blooder-app
 Icon=blooder
 Terminal=false

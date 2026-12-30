@@ -1,30 +1,16 @@
 namespace app
 
-const PREFS_FILE: str = "ajustes.json"
-
-@derive(std.Json, Copy, Eq, Show) pub struct Prefs {
+@derive(std.Json, Eq, Show) pub struct Prefs {
     @std.Json(default: true) claro: bool
     @std.Json(default: true) motor: bool
     @std.Json(default: true) com_windows: bool
-}
-
-priv fn under(base: str, folder: str) -> str { if base == "" { "" } else { std.path.join(base, folder) } }
-
-fn prefs_folder() -> str needs { std.sys.Env } {
-    match std.os.target() {
-        .Windows => under(std.sys.Env.var("APPDATA") ?? "", "Blooder")
-        .MacOs => under(std.sys.Env.var("HOME") ?? "", "Library/Application Support/Blooder")
-        _ => {
-            let chosen = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-            if chosen == "" { under(std.sys.Env.var("HOME") ?? "", ".config/blooder") } else { under(chosen, "blooder") }
-        }
-    }
+    @std.Json(default: true) idioma: str
 }
 
 fn load_prefs(folder: str) -> Prefs needs { std.sys.Fs } {
-    let none = Prefs { claro: false, motor: false, com_windows: false }
+    let none = Prefs { claro: false, motor: false, com_windows: false, idioma: "" }
     if folder == "" { return none }
-    let text = std.sys.Fs.read_text(std.path.join(folder, PREFS_FILE)) ?? ""
+    let text = std.sys.Fs.read_text(std.path.join(folder, words.PREFS_FILE)) ?? ""
     std.json.decode<Prefs>(text) ?? none
 }
 
@@ -32,7 +18,7 @@ fn save_prefs(folder: str, prefs: Prefs) -> bool needs { std.sys.Fs } {
     if folder == "" { return false }
     let saved = try {
         std.sys.Fs.make_dir_all(folder)?
-        std.sys.write_text(std.path.join(folder, PREFS_FILE), std.json.encode(prefs))?
+        std.sys.write_text(std.path.join(folder, words.PREFS_FILE), std.json.encode(prefs))?
     }
     saved is .Ok(_)
 }

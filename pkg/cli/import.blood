@@ -4,7 +4,6 @@ const DESKTOP_PIPE: str = r"\\.\pipe\dockerDesktopLinuxEngine"
 const ALL_VOLUMES: str = "volumes"
 const ALL_IMAGES: str = "images"
 const SPARE_BYTES: u64 = 5_368_709_120u64
-const DESKTOP_OFF: str = "Não achei o Docker Desktop ligado. Abra o Docker Desktop e tente de novo."
 
 struct Haul { volumes: Vec<docker_api.Cargo>, images: Vec<docker_api.Image> }
 
@@ -30,12 +29,12 @@ fn Haul.without(h: Haul, there: Haul) -> Haul {
     Haul { volumes: [v.clone() for v in h.volumes if !volumes.contains(v.name)], images: [i.clone() for i in h.images if !images.contains(i.name)] }
 }
 
-fn haul_text(all: Haul) -> str {
-    let out = "No Docker Desktop:\n\nvolumes\n"
-    for v in all.volumes { out.push("  ${v.name}  ${size(v.size)}${if v.nameless { "  (sem nome)" } else { "" }}\n") }
-    out.push("\nimagens\n")
-    for i in all.images { if i.tagged { out.push("  ${i.name}  ${size(i.size)}\n") } }
-    out.push("\nPara copiar:\n  blooder import volumes   todos os volumes com nome\n  blooder import images    todas as imagens\n  blooder import NOME      só um\n")
+fn haul_text(all: Haul, l: words.Lang) -> str {
+    let out = "${words.Text.InDesktop.say(l)}\n\nvolumes\n"
+    for v in all.volumes { out.push("  ${v.name}  ${size(v.size, l)}${if v.nameless { "  (${words.Text.Nameless.say(l)})" } else { "" }}\n") }
+    out.push("\n${words.Text.ImagesWord.say(l)}\n")
+    for i in all.images { if i.tagged { out.push("  ${i.name}  ${size(i.size, l)}\n") } }
+    out.push("\n${words.Text.ImportHelp.say(l)}")
     out
 }
 
@@ -75,7 +74,7 @@ priv fn bring_volume(from: transport.Endpoint, to: transport.Endpoint, v: docker
     cleaned?
 }
 
-priv fn bring_volumes(from: transport.Endpoint, to: transport.Endpoint, list: Vec<docker_api.Cargo>, quit: std.sync.Atomic<u32>) -> u64 needs { docker_api.Io, std.sys.Stdio } fails { docker_api.ApiError, std.sys.IoError } {
+priv fn bring_volumes(from: transport.Endpoint, to: transport.Endpoint, list: Vec<docker_api.Cargo>, quit: std.sync.Atomic<u32>, l: words.Lang) -> u64 needs { docker_api.Io, std.sys.Stdio } fails { docker_api.ApiError, std.sys.IoError } {
     let failures = 0u64
     let sent: Vec<docker_api.Cargo> = []
     docker_api.prepare_holder(from, quit)?
@@ -83,20 +82,20 @@ priv fn bring_volumes(from: transport.Endpoint, to: transport.Endpoint, list: Ve
     for v in list {
         let user = busy_with(docker_api.list(from, quit)?, v.name)
         let problem = if user != "" {
-            "em uso. Pare o container $user e tente de novo"
+            words.Text.VolumeInUse(user)
         } else if !v.plain {
-            "não fica guardado no Docker Desktop. Crie de novo no Blooder"
+            words.Text.NotStored
         } else {
-            match try bring_volume(from, to, v, quit) { .Ok(_) => "", .Err(e) => e.text() }
+            match try bring_volume(from, to, v, quit) { .Ok(_) => words.Text.Nothing, .Err(e) => e.text() }
         }
-        if problem == "" { sent.push(v.clone()) } else { failures += 1u64 }
-        say(if problem == "" { "[ok]   ${v.name}  ${size(v.size)}" } else { "[erro] ${v.name}: $problem" })?
+        if problem == .Nothing { sent.push(v.clone()) } else { failures += 1u64 }
+        say(if problem == .Nothing { "[ok]   ${v.name}  ${size(v.size, l)}" } else { words.Text.CopyFailed { name: v.name.clone(), problem: problem.say(l) }.say(l) })?
     }
     if sent.len() > 0u64 {
         for name in wrong_copies(sent, docker_api.cargo(to, quit)?) {
             failures += 1u64
             docker_api.remove(to, .Volume, name, quit)?
-            say("[erro] $name: a cópia ficou diferente e foi apagada. O original continua no Docker Desktop")?
+            say(words.Text.CopyFailed { name: name.clone(), problem: words.Text.CopyDiffers.say(l) }.say(l))?
         }
     }
     let _: Option<()> = try docker_api.forget_holder(from, quit)
@@ -104,38 +103,38 @@ priv fn bring_volumes(from: transport.Endpoint, to: transport.Endpoint, list: Ve
     failures
 }
 
-priv fn bring_images(from: transport.Endpoint, to: transport.Endpoint, list: Vec<docker_api.Image>, quit: std.sync.Atomic<u32>) -> u64 needs { docker_api.Io, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn bring_images(from: transport.Endpoint, to: transport.Endpoint, list: Vec<docker_api.Image>, quit: std.sync.Atomic<u32>, l: words.Lang) -> u64 needs { docker_api.Io, std.sys.Stdio } fails { std.sys.IoError } {
     let failures = 0u64
     for i in list {
         match try docker_api.carry_image(from, i.name, to, quit) {
-            .Ok(_) => say("[ok]   ${i.name}  ${size(i.size)}")?
+            .Ok(_) => say("[ok]   ${i.name}  ${size(i.size, l)}")?
             .Err(e) => {
                 failures += 1u64
-                say("[erro] ${i.name}: ${e.text()}")?
+                say(words.Text.CopyFailed { name: i.name.clone(), problem: e.text().say(l) }.say(l))?
             }
         }
     }
     failures
 }
 
-priv fn import(program: str, word: str, quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { docker_api.ApiError, engine.Trouble, std.sys.IoError } {
+priv fn import(program: str, word: str, quit: std.sync.Atomic<u32>, l: words.Lang) -> bool needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { docker_api.ApiError, engine.Trouble, std.sys.IoError } {
     let from = transport.Endpoint.Pipe { path: DESKTOP_PIPE }
-    if (try docker_api.version(from, quit)) is .Err(_) { fail engine.Trouble { message: DESKTOP_OFF } }
+    if (try docker_api.version(from, quit)) is .Err(_) { fail engine.Trouble { message: .DesktopOff } }
     let all = all_of(from, quit)?
-    if word == "" { say(haul_text(all))?; return true }
+    if word == "" { say(haul_text(all, l))?; return true }
     let wanted = picked(all, word)
-    if wanted.volumes.len() + wanted.images.len() == 0u64 { fail engine.Trouble { message: "Não achei $word no Docker Desktop. Para ver a lista, rode: blooder import" } }
-    start(program, quit)?
+    if wanted.volumes.len() + wanted.images.len() == 0u64 { fail engine.Trouble { message: .NotInDesktop(word.clone()) } }
+    start(program, quit, l)?
     let to = transport.Endpoint.Pipe { path: engine.PIPE }
     sweep(from, false, quit)?
     sweep(to, true, quit)?
     let missing = wanted.without(all_of(to, quit)?)
     let skipped = wanted.volumes.len() + wanted.images.len() - missing.volumes.len() - missing.images.len()
-    if skipped > 0u64 { say("Já no Blooder, sem mexer: $skipped.")? }
+    if skipped > 0u64 { say(words.Text.Skipped(skipped).say(l))? }
     let free = engine.free_space(home()?)?
-    if missing.size() + SPARE_BYTES > free { fail engine.Trouble { message: "Falta espaço no disco. Precisa de ${size(missing.size() + SPARE_BYTES)} e tem ${size(free)}. Copie um de cada vez: blooder import NOME" } }
-    let failures = if missing.volumes.len() > 0u64 { bring_volumes(from, to, missing.volumes, quit)? } else { 0u64 }
-    failures += bring_images(from, to, missing.images, quit)?
-    say(if failures == 0u64 { "Pronto. Os originais continuam no Docker Desktop." } else { "Terminou com $failures erro(s). Os originais continuam no Docker Desktop." })?
+    if missing.size() + SPARE_BYTES > free { fail engine.Trouble { message: .NoSpace { need: size(missing.size() + SPARE_BYTES, l), free: size(free, l) } } }
+    let failures = if missing.volumes.len() > 0u64 { bring_volumes(from, to, missing.volumes, quit, l)? } else { 0u64 }
+    failures += bring_images(from, to, missing.images, quit, l)?
+    say(if failures == 0u64 { words.Text.ImportDone.say(l) } else { words.Text.ImportDoneWithErrors(failures).say(l) })?
     failures == 0u64
 }

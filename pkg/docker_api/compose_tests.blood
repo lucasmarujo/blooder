@@ -11,8 +11,8 @@ test "compose down never asks to delete volumes" {
 }
 
 test "the compose error is its last real line" {
-    assert compose_reason("aviso\n\x1b[31mporta em uso\x1b[0m\n\n") == "porta em uso"
-    assert compose_reason("") != ""
+    assert compose_reason("aviso\n\x1b[31mporta em uso\x1b[0m\n\n") == words.raw("porta em uso")
+    assert compose_reason("") is .ComposeFailed
 }
 
 test "another engine is named before the command" {

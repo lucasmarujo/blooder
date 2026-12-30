@@ -1,7 +1,7 @@
 namespace docker_api
 
 const NONE_TAG: str = "<none>:<none>"
-pub const NO_NAME: str = "sem nome"
+pub const NO_NAME: str = "<none>"
 const BUILTIN: [str; 3] = ["bridge", "host", "none"]
 const SLOW_MS: u64 = 300000u64
 const LOOPBACK: str = "127.0.0.1"

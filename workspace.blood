@@ -1,5 +1,5 @@
 Workspace {
-    members: ["pkg/agent", "pkg/app", "pkg/bridge", "pkg/cli", "pkg/docker_api", "pkg/engine", "pkg/live", "pkg/transport", "spikes/docker", "spikes/unix", "spikes/window"]
+    members: ["pkg/agent", "pkg/app", "pkg/bridge", "pkg/cli", "pkg/docker_api", "pkg/engine", "pkg/live", "pkg/transport", "pkg/words", "spikes/docker", "spikes/unix", "spikes/window"]
     toolchain: "0.0.26"
     grants: [
         Grant { via: ["ui.terminal", "pty"], allow_ffi: true }

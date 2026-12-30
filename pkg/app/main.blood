@@ -6,7 +6,6 @@ const MIN_W: f32 = 720.0
 const MIN_H: f32 = 420.0
 const IDLE_MS: u64 = 60000u64
 const SHARED_THREAD_MS: i64 = 15i64
-const TOO_MANY: str = "Muitos pedidos ao mesmo tempo. Tente de novo em instantes."
 const WATCH: str = "vigia"
 const PATIENCE_MS: i64 = 400i64
 const DEMO: str = "demo"
@@ -57,10 +56,10 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 
 priv fn refused(order: Order) -> Msg {
     match order {
-        .Act { id, .. } => .Acted { id: id.clone(), error: TOO_MANY }
-        .Pull(_) => .Pulled(TOO_MANY)
-        .Compose { project, .. } => .Composed { name: project.name.clone(), error: TOO_MANY }
-        _ => .Failed(TOO_MANY)
+        .Act { id, .. } => .Acted { id: id.clone(), error: .TooManyRequests }
+        .Pull(_) => .Pulled(.TooManyRequests)
+        .Compose { project, .. } => .Composed { name: project.name.clone(), error: .TooManyRequests }
+        _ => .Failed(.TooManyRequests)
     }
 }
 
@@ -70,6 +69,7 @@ priv fn exchange(h: Hub, mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) n
         let sent = if order.is_slow() { h.slow.try_send(order.clone()) } else { h.orders.try_send(order.clone()) }
         if sent is .Err(_) { let _ = r.send(mut s, ui.app.MAIN, refused(order), on) }
     }
+    h.lang.with(|mut l| { l = s.lang })
     let target = s.log_target()
     h.logs.with(|mut t| { if t != target { t = target.clone() } })
     if s.clipboard != "" {
@@ -131,14 +131,16 @@ priv fn watch() -> u8 needs { engine.HostSys, std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, transport.PipeSys, engine.HostSys, WakeSys, EnvSys, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, transport.PipeSys, engine.HostSys, WakeSys, EnvSys, words.LangSys, std.tasks.Tasks = std.tasks.PoolTasks } {
         use_grayscale_text()
         let args = std.os.args()
         if args.len() == 1u64 && args[0] == WATCH { return watch() }
         let demo = args.len() > 0u64 && args[0] == DEMO
         let extra = if args.len() > 1u64 { std.num.parse_u64(args[1]) ?? 0u64 } else { 0u64 }
         let state = if demo { sample_state(extra) } else { State.new([], []) }
-        let hub = Hub.new(prefs_folder(), find_tools(), false)
+        let folder = words.prefs_folder()
+        state.speak(words.current(folder))
+        let hub = Hub.new(move folder, find_tools(), false)
         defer hub.release()
         if demo {
             run_window(hub, mut state)

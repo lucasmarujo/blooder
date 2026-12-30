@@ -9,7 +9,11 @@ const THING_H: f32 = 52.0
 
 @derive(Copy, Eq, Show) pub enum Tab { Summary, Logs, Details, Terminal }
 
-pub struct Thing { id: str, name: str, sub: str, info: str, uses: u64, fixed: bool, place: str = "" }
+pub struct Thing { id: str, name: str, sub: str, info: str, uses: u64, fixed: bool, place: str = "", size: Option<u64> = .None }
+
+fn Thing.title(t: Thing, l: words.Lang) -> str { if t.name == docker_api.NO_NAME { words.Text.Nameless.say(l) } else { t.name.clone() } }
+
+fn Thing.info_text(t: Thing, l: words.Lang) -> str { if t.size is .Some(bytes) { size_text(bytes, l) } else { t.info.clone() } }
 
 @derive(Copy, Eq, Show) pub enum Load { Idle, Busy, Ready }
 
@@ -46,16 +50,13 @@ fn Screen.kind(s: Screen) -> Option<docker_api.Kind> {
 
 const MAX_USERS: u64 = 8u64
 
-fn stopped_text(count: u64) -> str { if count == 1u64 { "1 parado" } else { "$count parados" } }
-
-fn size_text(bytes: u64) -> str {
+fn size_text(bytes: u64, l: words.Lang) -> str {
     let mb = bytes.to_f64() / BYTES_PER_MB
     if bytes == 0u64 { return "0 MB" }
     if mb < 1.0 { return "< 1 MB" }
     let gb = mb / 1024.0
     if gb < 1.0 { return "${mb.to_u64()} MB" }
-    let tenths = (gb * 10.0).to_u64()
-    "${tenths / 10u64},${tenths % 10u64} GB"
+    "${l.tenths((gb * 10.0).to_u64())} GB"
 }
 
 fn port_of(text: str) -> Option<u16> {
@@ -98,7 +99,7 @@ priv fn State.uses_of(s: State, t: Thing) -> u64 { s.uses.get(s.use_key(t)) ?? 0
 fn State.users_of(s: State, t: Thing) -> Vec<str> {
     let names = s.users.get(s.use_key(t)) ?? []
     let shown = names.len()
-    if t.uses > shown { names.push("e mais ${t.uses - shown}") }
+    if t.uses > shown { names.push(s.say(.MoreUsers(t.uses - shown))) }
     names
 }
 
@@ -124,7 +125,7 @@ fn State.filter_things(mut s: State) {
     s.page.rows.clear()
     for i in 0..s.page.all.len() {
         let t = s.page.all[i]
-        if needle == "" || t.name.lower().contains(needle) || t.sub.lower().contains(needle) { s.page.rows.push(i) }
+        if needle == "" || t.title(s.lang).lower().contains(needle) || t.sub.lower().contains(needle) { s.page.rows.push(i) }
     }
     s.page.scroll = 0.0
 }
@@ -145,7 +146,7 @@ fn State.remove_thing(mut s: State, name: str) {
     for t in s.page.all {
         if t.name == name && t.uses == 0u64 && !t.fixed {
             let target = if kind is .Image && t.name == docker_api.NO_NAME { t.id.clone() } else { t.name.clone() }
-            s.alert = ""
+            s.alert = .Nothing
             s.outbox.push(.RemoveThing { kind, name: target })
             return
         }
@@ -235,8 +236,8 @@ fn State.typed(mut s: State, field: Field, move text: str) {
 fn State.start_pull(mut s: State) {
     let image = s.form.pull.trim()
     if image == "" || s.pull is .Some(_) { return }
-    s.alert = ""
-    s.pull = .Some(PullView { image: image.clone(), status: "Começando", current: 0u64, total: 0u64 })
+    s.alert = .Nothing
+    s.pull = .Some(PullView { image: image.clone(), status: "", current: 0u64, total: 0u64 })
     s.outbox.push(.Pull(image))
 }
 
@@ -249,16 +250,16 @@ fn State.run_selected(mut s: State) {
     let port = port_of(s.form.port)
     let none = s.form.host.trim() == "" && s.form.port.trim() == ""
     if !none && (host is .None || port is .None) {
-        s.alert = "As duas portas precisam ser números de 1 a 65535. Ou deixe as duas vazias."
+        s.alert = .BadPorts
         return
     }
-    s.alert = ""
+    s.alert = .Nothing
     let t = s.page.all[at]
     let image = if t.name == docker_api.NO_NAME { t.id.clone() } else { t.name.clone() }
     s.outbox.push(.Run { image, name: s.form.name.trim(), host: host ?? 0u16, port: port ?? 0u16 })
 }
 
-fn State.banner_h(s: State) -> f32 { if s.alert != "" || s.note != "" { ALERT_H } else { 0.0 } }
+fn State.banner_h(s: State) -> f32 { if s.alert != .Nothing || s.note != .Nothing { ALERT_H } else { 0.0 } }
 
 fn State.step_thing(mut s: State, by: i64) {
     let n = s.page.rows.len().to_i64()
@@ -287,7 +288,7 @@ fn State.compose(mut s: State, name: str, action: docker_api.ComposeAction) {
     if !(s.link is .Online) || name == NO_PROJECT || s.composing.contains(name) { return }
     for p in s.projects {
         if p.name != name { continue }
-        s.alert = ""
+        s.alert = .Nothing
         s.composing.push(name.clone())
         s.outbox.push(.Compose { project: docker_api.Compose { name: name.clone(), files: p.files.clone(), folder: p.folder.clone() }, action })
         return
@@ -297,7 +298,7 @@ fn State.compose(mut s: State, name: str, action: docker_api.ComposeAction) {
 fn State.open_compose(mut s: State) {
     let path = s.form.compose.trim().replace("\"", "")
     if path == "" || !(s.link is .Online) || s.composing.contains("") { return }
-    s.alert = ""
+    s.alert = .Nothing
     s.composing.push("")
     s.outbox.push(.Compose { project: docker_api.Compose { name: "", files: path, folder: "" }, action: .Up })
     s.form.compose = ""

@@ -7,7 +7,7 @@ const GUIDE: str = "https://docs.docker.com/engine/install"
 
 @derive(Copy, Eq, Show) pub enum Cause { Missing, Denied, Dropped, Remote }
 
-@derive(Eq, Show) pub struct Help { pub title: str, pub detail: str, pub command: str }
+@derive(Eq, Show) pub struct Help { pub title: words.Text, pub detail: words.Text, pub command: str }
 
 struct Machine { release: str, installed: bool, systemd: bool }
 
@@ -32,17 +32,17 @@ fn advise(cause: Cause, m: Machine) -> Option<Help> {
     if cause is .Remote { return .None }
     if cause is .Denied {
         return .Some(Help {
-            title: "Seu usuário não pode usar o Docker"
-            detail: "Rode o comando, saia da conta e entre de novo. Quem entra nesse grupo pode mexer em todo o computador."
+            title: .UserNotAllowed
+            detail: .UserNotAllowedFix
             command: "sudo usermod -aG docker $$USER"
         })
     }
     if !m.installed {
-        return .Some(Help { title: "O Docker não está instalado", detail: "Instale com o comando abaixo. O Blooder conecta sozinho depois.", command: install_command(m.release) })
+        return .Some(Help { title: .DockerMissing, detail: .DockerMissingFix, command: install_command(m.release) })
     }
     .Some(Help {
-        title: "O Docker está desligado"
-        detail: "Ligue com o comando abaixo. O Blooder conecta sozinho depois."
+        title: .DockerOff
+        detail: .DockerOffFix
         command: if m.systemd { "sudo systemctl enable --now docker" } else { "sudo service docker start" }
     })
 }

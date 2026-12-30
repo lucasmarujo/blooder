@@ -29,16 +29,15 @@ fn head_end(rx: [u8]) -> Option<u64> {
 
 fn offline(kind: std.sys.IoKind) -> ApiError {
     match kind {
-        .NotFound => .Offline { reason: "Não achei o Docker ligado neste computador.", cause: .Missing }
-        .Denied => .Offline { reason: "Sem permissão para falar com o Docker.", cause: .Denied }
-        _ => .Offline { reason: "A conexão com o Docker caiu.", cause: .Dropped }
+        .NotFound => .Offline { reason: .NoDocker, cause: .Missing }
+        .Denied => .Offline { reason: .NoPermission, cause: .Denied }
+        _ => .Offline { reason: .ConnectionLost, cause: .Dropped }
     }
 }
 
 fn refused(code: u16, body: [u8]) -> ApiError {
     let wire = std.json.decode<MessageWire>(std.text.from_utf8_slice(body) ?? "") ?? MessageWire { message: "" }
-    let message = wire.message.clone()
-    .Refused { code, message }
+    .Refused { code, message: words.raw(wire.message) }
 }
 
 fn reply_of(mut conn: transport.Conn, limit_ms: u64, quit: std.sync.Atomic<u32>) -> http.Reply needs { Io } fails { ApiError } {

@@ -21,6 +21,9 @@ mkdir -p "$STAGE/licencas"
 cp pkg/app/licenses/* "$STAGE/licencas/"
 printf '\xEF\xBB\xBF' > "$STAGE/LICENSE.txt"
 cat LICENSE >> "$STAGE/LICENSE.txt"
+ENGLISH=$(grep -n '^BLOODER LICENSE' LICENSE | cut -d: -f1)
+printf '\xEF\xBB\xBF' > "$STAGE/LICENSE-en.txt"
+{ tail -n "+$ENGLISH" LICENSE; printf '\n%s\n\n' "$(printf -- '-%.0s' {1..78})"; head -n "$((ENGLISH - 3))" LICENSE; } >> "$STAGE/LICENSE-en.txt"
 rm -f "$STAGE"/*.pdb "$STAGE"/bin/*.pdb
 "$NSIS/makensis.exe" -V2 -INPUTCHARSET UTF8 "-DVERSION=$VERSION" "-DSTAGE=$(cygpath -w "$STAGE")" "-DSOURCE=$(cygpath -w "$SOURCE")" "-DOUT=$(cygpath -w "$OUT")" "$@" "$(cygpath -w tools/pacote/windows.nsi)"
 cd "$OUT"

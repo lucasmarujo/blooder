@@ -57,6 +57,7 @@ struct Hub {
     refresh: std.sync.Atomic<u32>
     own: std.sync.Atomic<u32>
     busy: std.sync.Atomic<u32>
+    lang: std.sync.Mutex<words.Lang>
     prefs: str
     tools: Tools
 }
@@ -74,6 +75,7 @@ fn Hub.new(move prefs: str, move tools: Tools, own: bool) -> Hub {
         refresh: std.sync.Atomic.new<u32>(0u32)
         own: std.sync.Atomic.new<u32>(if own { 1u32 } else { 0u32 })
         busy: std.sync.Atomic.new<u32>(0u32)
+        lang: std.sync.Mutex.new<words.Lang>(words.Lang.En)
         prefs: move prefs
         tools: move tools
     }
@@ -89,13 +91,14 @@ fn Hub.stop(h: Hub) {
 }
 
 fn Hub.release(move h: Hub) {
-    let Hub { inbox, orders, slow, logs, shell, watched, host: _, quit: _, refresh: _, own: _, busy: _, prefs: _, tools: _ } = move h
+    let Hub { inbox, orders, slow, logs, shell, watched, host: _, quit: _, refresh: _, own: _, busy: _, lang, prefs: _, tools: _ } = move h
     inbox.release()
     orders.release()
     slow.release()
     let _ = logs.into_inner()
     let _ = shell.into_inner()
     let _ = watched.into_inner()
+    let _ = lang.into_inner()
 }
 
 fn Hub.tell(h: Hub, move msg: Msg) needs { WakeSys } {
@@ -103,6 +106,8 @@ fn Hub.tell(h: Hub, move msg: Msg) needs { WakeSys } {
     let host = h.host.load(.Acquire)
     if host != 0u64 { let _ = WakeSys.post_event(host, WAKE_EVENT, 0u64, 0i64, 0i64) }
 }
+
+fn Hub.lang(h: Hub) -> words.Lang { h.lang.with(|mut l| l) }
 
 fn Hub.uses_own(h: Hub) -> bool { h.own.load(.Acquire) != 0u32 }
 
@@ -156,8 +161,8 @@ priv fn connect(h: Hub, look: docker_api.Lookup, mut retry_ms: u64) needs { dock
 fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
     let retry_ms = FIRST_RETRY_MS
     while !h.stopping() {
-        let (reason, help): (str, Option<docker_api.Help>) = match try connect(h, look, mut retry_ms) {
-            .Ok(_) => ("A conexão com o Docker caiu.", .None)
+        let (reason, help): (words.Text, Option<docker_api.Help>) = match try connect(h, look, mut retry_ms) {
+            .Ok(_) => (.ConnectionLost, .None)
             .Err(e) => (e.text(), docker_api.help(e))
         }
         if h.stopping() { return }
@@ -171,12 +176,18 @@ fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, 
 
 priv fn things(at: transport.Endpoint, kind: docker_api.Kind, quit: std.sync.Atomic<u32>) -> Vec<Thing> needs { docker_api.Io } fails { docker_api.ApiError } {
     let list: Vec<Thing> = match kind {
-        .Image => [Thing { id: i.id.clone(), name: i.name.clone(), sub: short(i.id), info: size_text(i.size), uses: 0u64, fixed: false } for i in docker_api.images(at, quit)?]
+        .Image => [Thing { id: i.id.clone(), name: i.name.clone(), sub: short(i.id), info: "", uses: 0u64, fixed: false, size: .Some(i.size) } for i in docker_api.images(at, quit)?]
         .Volume => [Thing { id: v.name.clone(), name: v.name.clone(), sub: v.project.clone(), info: v.driver.clone(), uses: 0u64, fixed: false, place: v.mountpoint.clone() } for v in docker_api.volumes(at, quit)?]
         .Network => [Thing { id: n.id.clone(), name: n.name.clone(), sub: n.subnet.clone(), info: n.driver.clone(), uses: 0u64, fixed: n.builtin } for n in docker_api.networks(at, quit)?]
     }
-    std.slice.sort_by(mut list, |a, b| std.Ord.cmp(a.name, b.name))
+    std.slice.sort_by(mut list, by_name)
     list
+}
+
+fn by_name(a: Thing, b: Thing) -> std.Ordering {
+    let nameless = a.name == docker_api.NO_NAME
+    if nameless != (b.name == docker_api.NO_NAME) { return if nameless { .Greater } else { .Less } }
+    std.Ord.cmp(a.name, b.name)
 }
 
 fn short(id: str) -> str { docker_api.short_id(id.replace("sha256:", "")) }
@@ -198,12 +209,12 @@ priv fn pull(h: Hub, at: transport.Endpoint, image: str, login: str) needs { doc
         let (current, total) = p.amount()
         h.tell(.Pulling(PullView { image: image.clone(), status: p.status.clone(), current, total }))
     }
-    h.tell(.Pulled(p.error.clone()))
+    h.tell(.Pulled(words.raw(p.error)))
 }
 
 priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.Io, engine.HostSys, std.sys.Fs, std.sys.Process, WakeSys } fails { docker_api.ApiError } {
     if order is .Save(prefs) {
-        if !save_prefs(h.prefs, prefs) { h.tell(.Failed("Não consegui guardar o ajuste.")) }
+        if !save_prefs(h.prefs, prefs) { h.tell(.Failed(.SettingNotSaved)) }
         return
     }
     match order {
@@ -219,7 +230,7 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
             return
         }
         .Limits(c) => {
-            h.tell(if engine.save_config(h.tools.home, c) { .Noted("Guardado. Vale quando o motor ligar de novo.") } else { .Failed("Não consegui guardar o ajuste.") })
+            h.tell(if engine.save_config(h.tools.home, c) { .Noted(.SavedForNextStart) } else { .Failed(.SettingNotSaved) })
             return
         }
         .Autostart(on) => {
@@ -233,7 +244,7 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
         .Act { id, action } => {
             docker_api.act(at, id, action, h.quit)?
             h.refresh.store(1u32, .Release)
-            h.tell(.Acted { id: id.clone(), error: "" })
+            h.tell(.Acted { id: id.clone(), error: .Nothing })
         }
         .Detail(id) => h.tell(.Detailed(docker_api.detail(at, id, h.quit)?))
         .Things(kind) => h.tell(.Things { kind, list: things(at, kind, h.quit)? })
@@ -252,7 +263,7 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
         .Compose { project, action } => {
             docker_api.compose(project, action, docker_api.ComposeTool.pick(engine.own_compose(h.tools.home), engine.docker_program(h.tools.home)), if h.uses_own() { engine.endpoint() } else { "" })?
             h.refresh.store(1u32, .Release)
-            h.tell(.Composed { name: project.name.clone(), error: "" })
+            h.tell(.Composed { name: project.name.clone(), error: .Nothing })
         }
         .Save(_) | .Engine(_) | .Power(_) | .Limits(_) | .Autostart(_) => ()
     }
@@ -305,7 +316,7 @@ fn run_logs(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, 
         let (id, round) = h.logs.with(|mut t| t.clone())
         if id == "" { h.rest(SLICE_MS); continue }
         if (try follow_logs(h, look, id, round)) is .Err(e) && e is .Refused { .. } {
-            h.tell(.Logged { id: id.clone(), round, lines: [docker_api.LogLine { error: true, text: e.text() }] })
+            h.tell(.Logged { id: id.clone(), round, lines: [docker_api.LogLine { error: true, text: e.text().say(h.lang()) }] })
         }
         while !h.stopping() && h.wants_logs(id, round) { h.rest(SLICE_MS) }
     }
@@ -353,7 +364,7 @@ fn run_shell(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs,
         let (id, round) = h.shell.with(|mut w| (w.id.clone(), w.round))
         if id == "" { h.rest(SLICE_MS); continue }
         let error = match try follow_shell(h, look, id, round) {
-            .Ok(_) => ""
+            .Ok(_) => words.Text.Nothing
             .Err(e) => e.text()
         }
         h.tell(.ShellEnd { round, error })

@@ -1,10 +1,12 @@
 # Instalar o Blooder
 
+[English](install.md)
+
 O Blooder é grátis para instalar e usar. Não pode copiar, redistribuir, modificar nem vender. Leia a [LICENSE](../LICENSE).
 
 ## Windows 10 ou 11 (64 bits)
 
-1. Baixe `Blooder-0.2.0-windows-x64.exe` e abra.
+1. Baixe `Blooder-0.3.0-windows-x64.exe` e abra.
 2. Se aparecer o aviso azul do Windows, veja [O aviso do Windows](#o-aviso-do-windows).
 3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB do motor e até 154 MB dos comandos do Blooder (`docker` e Compose).
 4. Abra um terminal novo e rode:
@@ -38,7 +40,7 @@ Computadores de empresa podem bloquear programas sem assinatura. Nesse caso, fal
 
 O Blooder usa o Docker que já está no computador. Se faltar, ele mostra o comando para instalar.
 
-A 0.2.0 ainda não foi testada no Linux. Por enquanto, use os arquivos da [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0).
+A 0.3.0 ainda não foi testada no Linux. Por enquanto, use os arquivos da [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0).
 
 Debian 12, Ubuntu 22.04 ou mais novos:
 
@@ -65,17 +67,21 @@ O resultado precisa ser igual ao desta tabela, que também vem em `SHA256SUMS-wi
 
 | Arquivo | SHA-256 |
 |---|---|
-| `Blooder-0.2.0-windows-x64.exe` | `a9d302e93584a29f2d1379cee435338f79ab2012aa7ef17f4362d1ab031fdd04` |
+| `Blooder-0.3.0-windows-x64.exe` | `31bb226276c692edc81005494253947ccf824048da86802054701d6a5e1e9c88` |
 | `blooder_0.1.0_amd64.deb` | `63199215dea8fe1bb527ac01eeb811034b47c4d2450dd3a6711ade7a479df78a` |
 | `blooder-0.1.0-linux-x86_64.tar.gz` | `1e72a89b07966f62b10a6afc85eecf303e8ae584c93f2b03bb62c83885fefce1` |
 
 ```powershell
-Get-FileHash .\Blooder-0.2.0-windows-x64.exe
+Get-FileHash .\Blooder-0.3.0-windows-x64.exe
 ```
 
 ```sh
 sha256sum -c SHA256SUMS-linux.txt
 ```
+
+## Idioma
+
+O Blooder começa no idioma do Windows: português ou, nos outros casos, inglês. Quem já usava o Blooder em português continua em português. Para trocar, abra **Ajustes** e escolha em **Idioma**. A linha de comando usa o mesmo idioma.
 
 ## Linha de comando
 

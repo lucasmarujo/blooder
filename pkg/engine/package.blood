@@ -2,7 +2,7 @@ Package {
     name: "engine"
     version: "0.0.1"
     caps: []
-    deps: [Dep { name: "bridge" }]
+    deps: [Dep { name: "bridge" }, Dep { name: "words", allow_ffi: true }]
     ffi: Ffi {
         symbols: [
             "CreateNamedPipeW",

@@ -15,5 +15,6 @@ Package {
         Dep { name: "docker_api", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "transport", allow_ffi: true }
         Dep { name: "engine", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "words", allow_ffi: true }
     ]
 }

@@ -6,23 +6,23 @@ priv fn sample(move name: str, move image: str, move ports: str, project: u64, s
 
 pub fn sample_state(extra: u64) -> State {
     let projects: Vec<Project> = [
-        Project { name: "loja" }
+        Project { name: "shop" }
         Project { name: "blog" }
-        Project { name: "monitoramento" }
-        Project { name: "Sem projeto" }
+        Project { name: "monitoring" }
+        Project { name: NO_PROJECT }
     ]
     let containers: Vec<Container> = [
-        sample("loja-web", "nginx:1.29-alpine", "8080:80", 0u64, .Running, 1.8, 24.0)
-        sample("loja-api", "loja/api:2.4.1", "3000:3000", 0u64, .Running, 23.4, 312.0)
-        sample("loja-worker", "loja/worker:2.4.1", "", 0u64, .Restarting, 4.1, 96.0)
-        sample("loja-postgres", "postgres:18", "5432:5432", 0u64, .Running, 6.2, 188.0)
-        sample("loja-redis", "redis:8-alpine", "6379:6379", 0u64, .Running, 0.6, 12.0)
+        sample("shop-web", "nginx:1.29-alpine", "8080:80", 0u64, .Running, 1.8, 24.0)
+        sample("shop-api", "shop/api:2.4.1", "3000:3000", 0u64, .Running, 23.4, 312.0)
+        sample("shop-worker", "shop/worker:2.4.1", "", 0u64, .Restarting, 4.1, 96.0)
+        sample("shop-postgres", "postgres:18", "5432:5432", 0u64, .Running, 6.2, 188.0)
+        sample("shop-redis", "redis:8-alpine", "6379:6379", 0u64, .Running, 0.6, 12.0)
         sample("blog-wordpress", "wordpress:6", "8081:80", 1u64, .Stopped, 0.0, 0.0)
         sample("blog-mysql", "mysql:9", "3306:3306", 1u64, .Failed, 0.0, 0.0)
         sample("grafana", "grafana/grafana:12", "3001:3000", 2u64, .Running, 2.7, 142.0)
         sample("prometheus", "prom/prometheus:v3", "9090:9090", 2u64, .Running, 3.9, 205.0)
         sample("node-exporter", "prom/node-exporter:v1", "9100:9100", 2u64, .Running, 0.3, 18.0)
-        sample("teste-rapido", "debian:trixie-slim", "", 3u64, .Stopped, 0.0, 0.0)
+        sample("quick-test", "debian:trixie-slim", "", 3u64, .Stopped, 0.0, 0.0)
     ]
     for i in 0..extra {
         containers.push(sample("container-${i}", "alpine:3", "", 3u64, .Running, 0.1, 4.0))

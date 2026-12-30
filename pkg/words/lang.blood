@@ -1,0 +1,74 @@
+namespace words
+
+pub const PREFS_FILE: str = "ajustes.json"
+pub const LANGS: [Lang; 2] = [.En, .Pt]
+const PORTUGUESE: str = "pt"
+const ENGLISH: str = "en"
+const LANG_STEP: u16 = 1024u16
+const PORTUGUESE_ID: u16 = 22u16
+const DAY_LEN: u64 = 10u64
+
+@derive(std.Json) struct ChoiceWire { @std.Json(default: true) idioma: str }
+
+pub fn Lang.code(l: Lang) -> str {
+    match l {
+        .En => ENGLISH
+        .Pt => PORTUGUESE
+    }
+}
+
+pub fn Lang.title(l: Lang) -> str {
+    match l {
+        .En => "English"
+        .Pt => "Português (Brasil)"
+    }
+}
+
+pub fn Lang.of(code: str) -> Lang { if code.lower().starts_with(PORTUGUESE) { .Pt } else { .En } }
+
+pub fn Lang.tenths(l: Lang, value: u64) -> str { "${value / 10u64}${if l is .Pt { "," } else { "." }}${value % 10u64}" }
+
+priv fn under(base: str, folder: str) -> str { if base == "" { "" } else { std.path.join(base, folder) } }
+
+pub fn prefs_folder() -> str needs { std.sys.Env } {
+    match std.os.target() {
+        .Windows => under(std.sys.Env.var("APPDATA") ?? "", "Blooder")
+        .MacOs => under(std.sys.Env.var("HOME") ?? "", "Library/Application Support/Blooder")
+        _ => {
+            let chosen = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+            if chosen == "" { under(std.sys.Env.var("HOME") ?? "", ".config/blooder") } else { under(chosen, "blooder") }
+        }
+    }
+}
+
+pub fn chosen(folder: str) -> Option<Lang> needs { std.sys.Fs } {
+    if folder == "" { return .None }
+    let wire = std.json.decode<ChoiceWire>(std.sys.Fs.read_text(std.path.join(folder, PREFS_FILE)) ?? "") ?? return .None
+    .Some(if wire.idioma == "" { .Pt } else { Lang.of(wire.idioma) })
+}
+
+pub fn Lang.from_env() -> Lang needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let value = std.sys.Env.var(name) ?? ""
+        if value != "" { return Lang.of(value) }
+    }
+    .En
+}
+
+@target(os: "windows")
+pub extern service LangSys {
+    fn ui_language() -> u16 = "GetUserDefaultUILanguage"
+}
+
+fn of_windows(id: u16) -> Lang { if id % LANG_STEP == PORTUGUESE_ID { .Pt } else { .En } }
+
+pub fn system() -> Lang needs { LangSys, std.sys.Env } {
+    if std.os.target() is .Windows { of_windows(LangSys.ui_language()) } else { Lang.from_env() }
+}
+
+pub fn current(folder: str) -> Lang needs { LangSys, std.sys.Env, std.sys.Fs } { chosen(folder) ?? system() }
+
+pub fn Lang.date(l: Lang, iso: str) -> str {
+    if !(l is .Pt) || iso.len() < DAY_LEN { return iso.clone() }
+    "${iso[8u64..10u64]}/${iso[5u64..7u64]}/${iso[0u64..4u64]}${iso[DAY_LEN..iso.len()]}"
+}

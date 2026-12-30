@@ -35,9 +35,9 @@ test "letters, enter and control c reach the container" {
 test "output of an old session is ignored" {
     let s = with_shell()
     let round = s.shell.round
-    send(mut s, .ShellEnd { round: round - 1u64, error: "velho" })
-    assert !s.shell.ended && s.alert == ""
-    send(mut s, .ShellEnd { round, error: "" })
+    send(mut s, .ShellEnd { round: round - 1u64, error: words.raw("velho") })
+    assert !s.shell.ended && s.alert == .Nothing
+    send(mut s, .ShellEnd { round, error: .Nothing })
     assert s.shell.ended && s.shell_target().0 == ""
     send(mut s, .Show(.Terminal))
     assert !s.shell.ended && s.shell.round == round + 1u64

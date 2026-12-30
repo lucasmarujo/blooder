@@ -31,7 +31,7 @@ fn switch_store(p: Places) needs { std.sys.Fs } fails { Trouble } {
             std.sys.write_text(part, fixed)?
             std.sys.Fs.rename(part, path)?
         }
-        if saved is .Err(_) { fail Trouble { message: "Não consegui arrumar o login do Docker em $path." } }
+        if saved is .Err(_) { fail Trouble { message: .CannotFixLogin(path) } }
     }
 }
 

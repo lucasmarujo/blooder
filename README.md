@@ -12,14 +12,14 @@ Written in [Blood](https://github.com/anomalyco/blood). No Electron, no webview.
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-555)
 ![Price](https://img.shields.io/badge/price-free-3fb950)
 
-[Download](https://github.com/lucasmarujo/blooder/releases) · [Get started](#get-started) · [Benchmarks](#how-light-is-it) · [Limits](#good-to-know)
+[Download](https://github.com/lucasmarujo/blooder/releases) · [Get started](#get-started) · [Benchmarks](#how-light-is-it) · [Limits](#good-to-know) · [Português](README.pt-BR.md)
 
-<img src="docs/assets/tela-escura.png" alt="The Blooder container list in the dark theme, with sample data" width="820">
+<img src="docs/assets/app-dark.png" alt="The Blooder container list in the dark theme, with sample data" width="820">
 
 </div>
 
 > [!WARNING]
-> **Blooder is still in testing.** The app is in Brazilian Portuguese for now. [English is planned](https://github.com/lucasmarujo/blooder/issues/2) as the main language.
+> **Blooder is still in testing.** Expect rough edges.
 
 ## Why Blooder
 
@@ -37,14 +37,14 @@ Written in [Blood](https://github.com/anomalyco/blood). No Electron, no webview.
 | **Compose** | Projects grouped in the list. Start one with `blooder up` and take it down with `blooder down` |
 | **Images, volumes, networks** | Browse them and see which containers use each one |
 | **Cleanup** | See how much space you can free, and choose what goes |
-| **Interface** | Light and dark themes, keyboard and screen reader support |
+| **Interface** | English and Brazilian Portuguese, light and dark themes, keyboard and screen reader support |
 
 ## Get started
 
 ### Windows 10 or 11 (64-bit)
 
-1. Download `Blooder-0.2.0-windows-x64.exe` from [Releases](https://github.com/lucasmarujo/blooder/releases) and open it.
-2. In Blooder, open **Ajustes** (Settings). Under **Motor** (Engine), choose **Motor do Blooder**.
+1. Download `Blooder-0.3.0-windows-x64.exe` from [Releases](https://github.com/lucasmarujo/blooder/releases) and open it.
+2. In Blooder, open **Settings**. Under **Engine**, choose **Blooder engine**.
 3. Open a new terminal and run:
 
 ```sh
@@ -52,19 +52,21 @@ docker context use blooder
 docker run hello-world
 ```
 
+Blooder starts in the language of your Windows. You can change it in **Settings**, under **Language**.
+
 You need WSL 2. If you do not have it, run `wsl --install --no-distribution` as administrator and restart.
 
-The installer is not signed yet, so Windows may show "Unknown publisher". [Check the file](https://github.com/lucasmarujo/blooder/blob/v0.2.0/docs/instalar.md#conferir-o-arquivo) before you open it.
+The installer is not signed yet, so Windows may show "Unknown publisher". [Check the file](https://github.com/lucasmarujo/blooder/blob/v0.3.0/docs/install.md#check-the-file) before you open it.
 
 ### Linux (x86-64)
 
-Blooder uses the Docker already on your computer. Version 0.2.0 has not been tested on Linux yet, so use the `.deb` or `.tar.gz` from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0):
+Blooder uses the Docker already on your computer. Version 0.3.0 has not been tested on Linux yet, so use the `.deb` or `.tar.gz` from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0), which is only in Portuguese:
 
 ```sh
 sudo apt install ./blooder_0.1.0_amd64.deb
 ```
 
-The [full install guide](https://github.com/lucasmarujo/blooder/blob/v0.2.0/docs/instalar.md) is in Portuguese.
+See the [full install guide](https://github.com/lucasmarujo/blooder/blob/v0.3.0/docs/install.md).
 
 ## How light is it?
 
@@ -107,9 +109,11 @@ The app, the engine bridge and the command line are written in Blood, and the wi
 
 - **No macOS version yet.** It is a [future phase](docs/planejamento.md#fase-6-macos-futura), with no date.
 - **No Podman support yet.** Follow [issue #1](https://github.com/lucasmarujo/blooder/issues/1).
-- **On Windows, containers cannot reach programs that only listen on `localhost`.** Docker Desktop can do this. [Here is the workaround](https://github.com/lucasmarujo/blooder/blob/v0.2.0/docs/instalar.md#um-container-falando-com-o-windows).
+- **On Windows, containers cannot reach programs that only listen on `localhost`.** Docker Desktop can do this. [Here is the workaround](https://github.com/lucasmarujo/blooder/blob/v0.3.0/docs/install.md#a-container-talking-to-windows).
 - **`blooder import` does not copy containers or networks.** Create them again with `blooder up`.
 - **Blood is pre-alpha**, and it changes between versions.
+
+Want Blooder in your language? See [how to add one](docs/languages.md).
 
 Found a problem? [Open an issue](https://github.com/lucasmarujo/blooder/issues).
 

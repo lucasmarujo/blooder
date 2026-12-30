@@ -60,8 +60,8 @@ Priority: optional
 Installed-Size: $(du -sk "$ROOT/usr" | cut -f1)
 Depends: $DEPENDS, libvulkan1
 Recommends: mesa-vulkan-drivers
-Description: Containers do Docker, leve e nativo
- Mostra e controla containers, imagens, volumes e redes do Docker.
+Description: Docker containers, light and native
+ Shows and controls Docker containers, images, volumes and networks.
 EOF
 dpkg-deb --root-owner-group --build "$ROOT" "$OUT/blooder_${VERSION}_amd64.deb" >/dev/null
 

@@ -26,30 +26,44 @@ InstallDir "$LOCALAPPDATA\Programs\Blooder"
 InstallDirRegKey HKCU "Software\Blooder" "Pasta"
 BrandingText "Blooder ${VERSION}"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=1046 "ProductName" "${NAME}"
-VIAddVersionKey /LANG=1046 "FileDescription" "Instalador do Blooder"
-VIAddVersionKey /LANG=1046 "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=1046 "LegalCopyright" "Copyright (c) 2026 Lucas Marujo"
+VIAddVersionKey /LANG=1033 "ProductName" "${NAME}"
+VIAddVersionKey /LANG=1033 "FileDescription" "Blooder installer"
+VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) 2026 Lucas Marujo"
 
 !define MUI_ICON "${SOURCE}\pkg\app\blooder.ico"
 !define MUI_UNICON "${SOURCE}\pkg\app\blooder.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Blooder.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Abrir o Blooder"
+!define MUI_FINISHPAGE_RUN_TEXT "$(OpenApp)"
 
-!insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE.txt"
+!insertmacro MUI_PAGE_LICENSE "$(LicenseText)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
+
+LicenseLangString LicenseText ${LANG_ENGLISH} "${STAGE}\LICENSE-en.txt"
+LicenseLangString LicenseText ${LANG_PORTUGUESEBR} "${STAGE}\LICENSE.txt"
+LangString OpenApp ${LANG_ENGLISH} "Open Blooder"
+LangString OpenApp ${LANG_PORTUGUESEBR} "Abrir o Blooder"
+LangString NeedsWindows ${LANG_ENGLISH} "Blooder needs 64-bit Windows 10 or 11."
+LangString NeedsWindows ${LANG_PORTUGUESEBR} "O Blooder precisa do Windows 10 ou 11 de 64 bits."
+LangString CloseFirst ${LANG_ENGLISH} "Close Blooder and try again."
+LangString CloseFirst ${LANG_PORTUGUESEBR} "Feche o Blooder e tente de novo."
+LangString AskErase ${LANG_ENGLISH} "Also delete the containers, images and volumes of the Blooder engine?$\r$\n$\r$\nYes: deletes everything. It cannot be undone.$\r$\nNo: keeps everything for when you install it again."
+LangString AskErase ${LANG_PORTUGUESEBR} "Apagar também os containers, imagens e volumes do motor do Blooder?$\r$\n$\r$\nSim: apaga tudo. Não tem volta.$\r$\nNão: guarda tudo para quando você instalar de novo."
+LangString EraseFailed ${LANG_ENGLISH} "I could not delete the engine. Nothing was uninstalled. Try again."
+LangString EraseFailed ${LANG_PORTUGUESEBR} "Não consegui apagar o motor. Nada foi desinstalado. Tente de novo."
 
 Var Erase
 
 Function .onInit
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
-    MessageBox MB_ICONSTOP "O Blooder precisa do Windows 10 ou 11 de 64 bits." /SD IDOK
+    MessageBox MB_ICONSTOP "$(NeedsWindows)" /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
@@ -70,8 +84,23 @@ FunctionEnd
 !insertmacro CloseApp ""
 !insertmacro CloseApp "un."
 
+Function KeepPortuguese
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "DisplayVersion"
+  ${If} $0 == "0.1.0"
+  ${OrIf} $0 == "0.2.0"
+    ${IfNot} ${FileExists} "${PREFS}\ajustes.json"
+      CreateDirectory "${PREFS}"
+      FileOpen $1 "${PREFS}\ajustes.json" w
+      FileWrite $1 '{"idioma":"pt"}'
+      FileClose $1
+      ClearErrors
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Section "Blooder"
   Call CloseApp
+  Call KeepPortuguese
   SetOutPath "$INSTDIR"
   ClearErrors
   File "${STAGE}\Blooder.exe"
@@ -86,11 +115,12 @@ Section "Blooder"
   File "${STAGE}\bin\engine\boot.sh"
   File "${STAGE}\bin\engine\setup.sh"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Feche o Blooder e tente de novo." /SD IDOK
+    MessageBox MB_ICONSTOP "$(CloseFirst)" /SD IDOK
     Abort
   ${EndIf}
   SetOutPath "$INSTDIR"
-  WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  Delete "$INSTDIR\Desinstalar.exe"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Blooder.lnk" "$INSTDIR\Blooder.exe"
   nsExec::Exec 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\bin\caminho.ps1" por "$INSTDIR\bin" "${DATA}\cli" "${ENV_KEY}"'
   Pop $0
@@ -100,8 +130,8 @@ Section "Blooder"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Lucas Marujo"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Blooder.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Desinstalar.exe" /S'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   SectionGetSize 0 $0
@@ -111,7 +141,7 @@ SectionEnd
 Section "Uninstall"
   StrCpy $Erase 0
   ${If} ${FileExists} "${DATA}\engine\ext4.vhdx"
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Apagar também os containers, imagens e volumes do motor do Blooder?$\r$\n$\r$\nSim: apaga tudo. Não tem volta.$\r$\nNão: guarda tudo para quando você instalar de novo." /SD IDNO IDNO keep
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(AskErase)" /SD IDNO IDNO keep
     StrCpy $Erase 1
     keep:
   ${EndIf}
@@ -120,7 +150,7 @@ Section "Uninstall"
     nsExec::Exec '"$INSTDIR\bin\blooder.exe" remove --apagar-tudo'
     Pop $0
     ${If} $0 != 0
-      MessageBox MB_ICONSTOP "Não consegui apagar o motor. Nada foi desinstalado. Tente de novo." /SD IDOK
+      MessageBox MB_ICONSTOP "$(EraseFailed)" /SD IDOK
       Abort
     ${EndIf}
     RMDir /r "${DATA}"
@@ -142,6 +172,6 @@ Section "Uninstall"
   Delete "$INSTDIR\Blooder.exe"
   Delete "$INSTDIR\LICENSE.txt"
   RMDir /r "$INSTDIR\licencas"
-  Delete "$INSTDIR\Desinstalar.exe"
+  Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd

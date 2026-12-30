@@ -1,20 +1,20 @@
 namespace cli
 
 test "sizes read well" {
-    assert size(12u64) == "12 B"
-    assert size(1536u64) == "1,5 KB"
-    assert size(5u64 * 1024u64 * 1024u64 * 1024u64) == "5,0 GB"
+    assert size(12u64, .En) == "12 B"
+    assert size(1536u64, .En) == "1.5 KB" && size(1536u64, .Pt) == "1,5 KB"
+    assert size(5u64 * 1024u64 * 1024u64 * 1024u64, .Pt) == "5,0 GB"
 }
 
 test "status counts only active containers as running" {
     let v = docker_api.Version { engine: "29", api: "1.5", system: "linux/amd64" }
-    assert status_text("Motor do Blooder ligado", v, []).contains("0 rodando, 0 parados")
-    assert stopped_text(1u64) == "1 parado"
+    assert status_text(.BlooderEngineOn, v, [], .Pt) == "Motor do Blooder ligado\nmotor: 29\nAPI: 1.5\nsistema: linux/amd64\ncontainers: 0 rodando, 0 parados\n"
+    assert status_text(.BlooderEngineOn, v, [], .En).contains("0 running, 0 stopped")
 }
 
 test "status says which engine is answering" {
-    assert engine_title(.Pipe { path: engine.PIPE }).contains("Blooder")
-    assert !engine_title(.Pipe { path: r"\\.\pipe\docker_engine" }).contains("Blooder")
+    assert engine_title(.Pipe { path: engine.PIPE }) is .BlooderEngineOn
+    assert engine_title(.Pipe { path: r"\\.\pipe\docker_engine" }) is .LocalDockerOn
 }
 
 test "up and down take a file, a folder or nothing" {
@@ -34,7 +34,11 @@ test "the engine files are beside the program, not in the current folder" {
 }
 
 test "a failure shows the command that fixes it" {
-    let e = docker_api.ApiError.Offline { reason: "caiu", cause: .Missing }
-    assert trouble_text(e, .None) == "caiu"
-    assert trouble_text(e, .Some(docker_api.Help { title: "a", detail: "b", command: "sudo c" })).contains("\n  sudo c\n")
+    let e = docker_api.ApiError.Offline { reason: words.raw("caiu"), cause: .Missing }
+    assert trouble_text(e, .None, .En) == "caiu"
+    assert trouble_text(e, .Some(docker_api.Help { title: words.raw("a"), detail: words.raw("b"), command: "sudo c" }), .En).contains("\n  sudo c\n")
+}
+
+test "each language shows a word that really erases the engine" {
+    assert words.Text.EraseWarning.say(.En).contains(ERASE_WORD) && words.Text.EraseWarning.say(.Pt).contains(OLD_ERASE_WORD)
 }
