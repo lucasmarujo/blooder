@@ -24,7 +24,7 @@ Abrir é a mediana de 10 vezes, com o motor ligado. O relógio para quando o tex
 | Programas no Windows | 103 MB | 841 MB |
 | Motor dentro do Linux | 69 MB | não medido |
 
-O Docker Desktop estava com containers do usuário rodando, então a comparação não é perfeita.
+O Docker Desktop estava com containers do usuário rodando, então a comparação não é perfeita. A [medição de 30/12/2026](medicao-2026-12-30.md) refez a conta com os dois sem containers.
 
 ## Pasta compartilhada
 

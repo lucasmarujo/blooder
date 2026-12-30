@@ -1,65 +1,120 @@
 <div align="center">
 
-<img src="src/assets/Blooder-Manta.svg" alt="Blooder: uma arraia em uma gota vermelha" width="180">
+<img src="src/assets/Blooder-Manta.svg" alt="Blooder: a manta ray inside a red drop" width="160">
 
 # Blooder
 
-**Containers Docker num app nativo e leve, escrito em [Blood](https://github.com/anomalyco/blood).**
+**A light, native Docker desktop app for Windows and Linux.**
 
-Windows · Linux
+Written in [Blood](https://github.com/anomalyco/blood). No Electron, no webview.
 
-[Instalar](docs/instalar.md) · [Medições](docs/medicoes.md) · [Planejamento](docs/planejamento.md) · [Design](docs/design.md)
+[![Release](https://img.shields.io/github/v/release/lucasmarujo/blooder?color=c52b30)](https://github.com/lucasmarujo/blooder/releases)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-555)
+![Price](https://img.shields.io/badge/price-free-3fb950)
 
-<img src="docs/assets/tela-escura.png" alt="Tela de containers do Blooder no tema escuro, com dados de exemplo" width="820">
+[Download](https://github.com/lucasmarujo/blooder/releases) · [Get started](#get-started) · [Benchmarks](#how-light-is-it) · [Limits](#good-to-know)
+
+<img src="docs/assets/tela-escura.png" alt="The Blooder container list in the dark theme, with sample data" width="820">
 
 </div>
 
 > [!WARNING]
-> **O Blooder ainda está em teste.** Funciona no Windows e no Linux.
-> **Não existe versão para macOS.** Ela está no [planejamento](docs/planejamento.md#fase-6-macos-futura) como fase futura, sem data.
-> A linguagem Blood está em pré-alpha e muda sem compatibilidade entre versões.
+> **Blooder is still in testing.** The app is in Brazilian Portuguese for now. [English is planned](https://github.com/lucasmarujo/blooder/issues/2) as the main language.
 
-## O que é
+## Why Blooder
 
-Uma alternativa ao Docker Desktop: uma janela para ver e controlar containers, imagens, volumes, redes e projetos Compose, com um motor Docker que sobe só quando é necessário.
+- **Light.** Its Windows processes use 106 MB of memory with no containers running. Docker Desktop's used 747 MB on the same PC. [See how we measured](#how-light-is-it).
+- **Small.** The Windows installer is 2.2 MB. The engine is downloaded the first time you turn it on.
+- **Works with what you have.** `docker` and `docker compose` keep working. Blooder can also show the containers of a Docker you already use.
+- **Quiet.** Close the window with no containers running, and the engine goes to sleep after 10 minutes. It wakes up when something calls it.
+- **Easy to try.** `blooder import` copies your volumes and images from Docker Desktop. The originals are not changed.
 
-## Objetivos
+## What it does
 
-- **Leve:** sem Electron e sem navegador embutido. A janela é desenhada na GPU pela biblioteca `ui` do Blood.
-- **Rápido:** abrir, listar e ler logs sem espera, com [medição publicada](docs/medicoes.md).
-- **Compatível:** usa a API do Docker. `docker` e `docker compose` continuam funcionando.
-- **Discreto:** com a janela fechada e nenhum container rodando, o motor dorme e devolve a memória. Ele acorda sozinho quando alguém chama.
-
-## Como funciona
-
-| Sistema | Onde os containers rodam |
+| | |
 |---|---|
-| Linux | Direto no sistema, sem máquina virtual |
-| Windows | Numa distribuição WSL2 própria do Blooder |
+| **Containers** | Start, stop, restart and remove, with CPU, memory, logs and a terminal |
+| **Compose** | Projects grouped in the list. Start one with `blooder up` and take it down with `blooder down` |
+| **Images, volumes, networks** | Browse them and see which containers use each one |
+| **Cleanup** | See how much space you can free, and choose what goes |
+| **Interface** | Light and dark themes, keyboard and screen reader support |
 
-O app, a ponte com o motor e a linha de comando são escritos em Blood. Os containers são executados pelo motor open source do Docker ([Moby](https://github.com/moby/moby)), com containerd e runc.
+## Get started
 
-## Estado
+### Windows 10 or 11 (64-bit)
 
-| Fase | Entrega | Windows | Linux |
-|---|---|---|---|
-| 0 | Provas técnicas, [resultados](docs/fase-0.md) | Pronta | Pronta, falta placa de vídeo real |
-| 1 | Cliente da API, provado do Docker 20.10 ao 29 | Pronta | Pronta |
-| 2 | App completo | Pronta | Pronta |
-| 3 | Motor | Próprio, em WSL2 | O do sistema, com diagnóstico |
-| 4 | Desempenho | [Medido](docs/medicoes.md) | A medir numa máquina real |
-| 5 | [Instaladores](docs/instalar.md) | Pronto, sem assinatura paga | `.deb` e `.tar.gz` |
+1. Download `Blooder-0.2.0-windows-x64.exe` from [Releases](https://github.com/lucasmarujo/blooder/releases) and open it.
+2. In Blooder, open **Ajustes** (Settings). Under **Motor** (Engine), choose **Motor do Blooder**.
+3. Open a new terminal and run:
 
-A fase 6, o macOS, é futura: exige um Mac com Apple Silicon e uma conta paga de desenvolvedor Apple.
+```sh
+docker context use blooder
+docker run hello-world
+```
 
-Detalhes, riscos e critérios de pronto em [docs/planejamento.md](docs/planejamento.md).
+You need WSL 2. If you do not have it, run `wsl --install --no-distribution` as administrator and restart.
 
-## Licença
+The installer is not signed yet, so Windows may show "Unknown publisher". [Check the file](https://github.com/lucasmarujo/blooder/blob/v0.2.0/docs/instalar.md#conferir-o-arquivo) before you open it.
 
-**Grátis para instalar e usar**, em casa ou no trabalho. **Não pode copiar, redistribuir, modificar nem vender**, com ou sem pagamento. O Blooder não é código aberto. O que vale é o texto da [LICENSE](LICENSE).
+### Linux (x86-64)
 
-Os componentes de terceiros seguem as próprias licenças, em [`pkg/app/licenses`](pkg/app/licenses).
+Blooder uses the Docker already on your computer. Version 0.2.0 has not been tested on Linux yet, so use the `.deb` or `.tar.gz` from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0):
 
-## Aviso
+```sh
+sudo apt install ./blooder_0.1.0_amd64.deb
+```
 
-Projeto independente, sem vínculo com a Docker, Inc. Docker e Docker Desktop são marcas da Docker, Inc.
+The [full install guide](https://github.com/lucasmarujo/blooder/blob/v0.2.0/docs/instalar.md) is in Portuguese.
+
+## How light is it?
+
+Same PC, same day, no containers running. Each app was freshly opened with its window open, one at a time, and measured after 90 seconds. Median of 3 rounds:
+
+| | Blooder 0.2.0 | Docker Desktop 4.94.0 |
+|---|---:|---:|
+| Memory of all its Windows processes | **106 MB** | 747 MB |
+| Memory of the WSL virtual machine | **1,078 MB** | 1,964 MB |
+| Program folder | **6.1 MB** | 3,335 MB |
+
+The first row leaves out the virtual machine. Docker Desktop's virtual machine shrinks when idle: it was at 882 MB after about 7 minutes.
+
+Blooder's folder does not include its engine and `docker` commands. They are downloaded on first use, up to about 234 MB.
+
+We measured this ourselves, on one PC. The [method, limits and raw numbers](docs/medicao-2026-12-30.md) are in the repo (in Portuguese), and so is [the script](tools/medir/comparar.ps1). [Other measurements](docs/medicoes.md) include the cases where Docker Desktop did better.
+
+## How it works
+
+| System | Where containers run |
+|---|---|
+| Windows | In Blooder's own WSL 2 distribution |
+| Linux | Directly on the system, with no virtual machine |
+
+The app, the engine bridge and the command line are written in Blood, and the window is drawn on the GPU. Containers run on [Moby](https://github.com/moby/moby), Docker's open source engine, with containerd and runc.
+
+## Command line
+
+| Command | What it does |
+|---|---|
+| `blooder up [file or folder]` | Starts a Compose project |
+| `blooder down [file or folder]` | Removes its containers and keeps the volumes |
+| `blooder status` | Shows which engine is on |
+| `blooder disk` | Shows the space in use |
+| `blooder doctor` | Finds problems and says how to fix them |
+| `blooder start` / `blooder stop` | Turns the engine on or off (Windows) |
+| `blooder import` | Lists what can be copied from Docker Desktop (Windows) |
+
+## Good to know
+
+- **No macOS version yet.** It is a [future phase](docs/planejamento.md#fase-6-macos-futura), with no date.
+- **No Podman support yet.** Follow [issue #1](https://github.com/lucasmarujo/blooder/issues/1).
+- **On Windows, containers cannot reach programs that only listen on `localhost`.** Docker Desktop can do this. [Here is the workaround](https://github.com/lucasmarujo/blooder/blob/v0.2.0/docs/instalar.md#um-container-falando-com-o-windows).
+- **`blooder import` does not copy containers or networks.** Create them again with `blooder up`.
+- **Blood is pre-alpha**, and it changes between versions.
+
+Found a problem? [Open an issue](https://github.com/lucasmarujo/blooder/issues).
+
+## License
+
+**Free to install and use**, at home or at work. Blooder is not open source: you may not copy, redistribute, modify or sell it. The [LICENSE](LICENSE) has the full terms, in Portuguese and English. Third-party parts keep [their own licenses](pkg/app/licenses).
+
+Blooder is an independent project with no ties to Docker, Inc. Docker and Docker Desktop are trademarks of Docker, Inc.
