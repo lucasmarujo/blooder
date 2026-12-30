@@ -1,0 +1,141 @@
+namespace cli
+
+const DESKTOP_PIPE: str = r"\\.\pipe\dockerDesktopLinuxEngine"
+const ALL_VOLUMES: str = "volumes"
+const ALL_IMAGES: str = "images"
+const SPARE_BYTES: u64 = 5_368_709_120u64
+const DESKTOP_OFF: str = "Não achei o Docker Desktop ligado. Abra o Docker Desktop e tente de novo."
+
+struct Haul { volumes: Vec<docker_api.Cargo>, images: Vec<docker_api.Image> }
+
+fn picked(all: Haul, word: str) -> Haul {
+    Haul {
+        volumes: [v.clone() for v in all.volumes if v.name == word || (word == ALL_VOLUMES && !v.nameless)]
+        images: [i.clone() for i in all.images if i.tagged && (i.name == word || word == ALL_IMAGES)]
+    }
+}
+
+fn Haul.size(h: Haul) -> u64 {
+    let total = 0u64
+    for v in h.volumes { total += v.size }
+    for i in h.images { total += i.size }
+    total
+}
+
+fn Haul.without(h: Haul, there: Haul) -> Haul {
+    let volumes = Set.new<str>()
+    for v in there.volumes { let _ = volumes.insert(v.name.clone()) }
+    let images = Set.new<str>()
+    for i in there.images { let _ = images.insert(i.name.clone()) }
+    Haul { volumes: [v.clone() for v in h.volumes if !volumes.contains(v.name)], images: [i.clone() for i in h.images if !images.contains(i.name)] }
+}
+
+fn haul_text(all: Haul) -> str {
+    let out = "No Docker Desktop:\n\nvolumes\n"
+    for v in all.volumes { out.push("  ${v.name}  ${size(v.size)}${if v.nameless { "  (sem nome)" } else { "" }}\n") }
+    out.push("\nimagens\n")
+    for i in all.images { if i.tagged { out.push("  ${i.name}  ${size(i.size)}\n") } }
+    out.push("\nPara copiar:\n  blooder import volumes   todos os volumes com nome\n  blooder import images    todas as imagens\n  blooder import NOME      só um\n")
+    out
+}
+
+fn busy_with(list: Vec<docker_api.Container>, volume: str) -> str {
+    for c in list { if c.status.is_active() && c.volumes.contains(volume) { return c.name.clone() } }
+    ""
+}
+
+fn wrong_copies(sent: Vec<docker_api.Cargo>, there: Vec<docker_api.Cargo>) -> Vec<str> {
+    let sizes = Map.new<str, u64>()
+    for v in there { sizes.insert(v.name.clone(), v.size) }
+    [v.name.clone() for v in sent if sizes.lookup(v.name) != .Some(v.size)]
+}
+
+priv fn all_of(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Haul needs { docker_api.Io } fails { docker_api.ApiError } {
+    Haul { volumes: docker_api.cargo(at, quit)?, images: docker_api.images(at, quit)? }
+}
+
+priv fn sweep(at: transport.Endpoint, with_volume: bool, quit: std.sync.Atomic<u32>) needs { docker_api.Io } fails { docker_api.ApiError } {
+    for c in docker_api.list(at, quit)? {
+        if !docker_api.is_holder(c) { continue }
+        docker_api.act(at, c.id, .Remove, quit)?
+        if with_volume { for v in c.volumes { docker_api.remove(at, .Volume, v, quit)? } }
+    }
+}
+
+priv fn bring_volume(from: transport.Endpoint, to: transport.Endpoint, v: docker_api.Cargo, quit: std.sync.Atomic<u32>) needs { docker_api.Io } fails { docker_api.ApiError } {
+    let source = docker_api.hold(from, v.name, Map.new<str, str>(), true, quit)?
+    let done = try {
+        let target = docker_api.hold(to, v.name, v.labels, false, quit)?
+        docker_api.carry_volume(from, source, to, target, quit)?
+        docker_api.act(to, target, .Remove, quit)?
+    }
+    let cleaned = try docker_api.act(from, source, .Remove, quit)
+    if done is .Err(_) { let _: Option<()> = try sweep(to, true, quit) }
+    done?
+    cleaned?
+}
+
+priv fn bring_volumes(from: transport.Endpoint, to: transport.Endpoint, list: Vec<docker_api.Cargo>, quit: std.sync.Atomic<u32>) -> u64 needs { docker_api.Io, std.sys.Stdio } fails { docker_api.ApiError, std.sys.IoError } {
+    let failures = 0u64
+    let sent: Vec<docker_api.Cargo> = []
+    docker_api.prepare_holder(from, quit)?
+    docker_api.prepare_holder(to, quit)?
+    for v in list {
+        let user = busy_with(docker_api.list(from, quit)?, v.name)
+        let problem = if user != "" {
+            "em uso. Pare o container $user e tente de novo"
+        } else if !v.plain {
+            "não fica guardado no Docker Desktop. Crie de novo no Blooder"
+        } else {
+            match try bring_volume(from, to, v, quit) { .Ok(_) => "", .Err(e) => e.text() }
+        }
+        if problem == "" { sent.push(v.clone()) } else { failures += 1u64 }
+        say(if problem == "" { "[ok]   ${v.name}  ${size(v.size)}" } else { "[erro] ${v.name}: $problem" })?
+    }
+    if sent.len() > 0u64 {
+        for name in wrong_copies(sent, docker_api.cargo(to, quit)?) {
+            failures += 1u64
+            docker_api.remove(to, .Volume, name, quit)?
+            say("[erro] $name: a cópia ficou diferente e foi apagada. O original continua no Docker Desktop")?
+        }
+    }
+    let _: Option<()> = try docker_api.forget_holder(from, quit)
+    let _: Option<()> = try docker_api.forget_holder(to, quit)
+    failures
+}
+
+priv fn bring_images(from: transport.Endpoint, to: transport.Endpoint, list: Vec<docker_api.Image>, quit: std.sync.Atomic<u32>) -> u64 needs { docker_api.Io, std.sys.Stdio } fails { std.sys.IoError } {
+    let failures = 0u64
+    for i in list {
+        match try docker_api.carry_image(from, i.name, to, quit) {
+            .Ok(_) => say("[ok]   ${i.name}  ${size(i.size)}")?
+            .Err(e) => {
+                failures += 1u64
+                say("[erro] ${i.name}: ${e.text()}")?
+            }
+        }
+    }
+    failures
+}
+
+priv fn import(program: str, word: str, quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { docker_api.ApiError, engine.Trouble, std.sys.IoError } {
+    let from = transport.Endpoint.Pipe { path: DESKTOP_PIPE }
+    if (try docker_api.version(from, quit)) is .Err(_) { fail engine.Trouble { message: DESKTOP_OFF } }
+    let all = all_of(from, quit)?
+    if word == "" { say(haul_text(all))?; return true }
+    let wanted = picked(all, word)
+    if wanted.volumes.len() + wanted.images.len() == 0u64 { fail engine.Trouble { message: "Não achei $word no Docker Desktop. Para ver a lista, rode: blooder import" } }
+    start(program, quit)?
+    let to = transport.Endpoint.Pipe { path: engine.PIPE }
+    sweep(from, false, quit)?
+    sweep(to, true, quit)?
+    let missing = wanted.without(all_of(to, quit)?)
+    let skipped = wanted.volumes.len() + wanted.images.len() - missing.volumes.len() - missing.images.len()
+    if skipped > 0u64 { say("Já no Blooder, sem mexer: $skipped.")? }
+    let free = engine.free_space(home()?)?
+    if missing.size() + SPARE_BYTES > free { fail engine.Trouble { message: "Falta espaço no disco. Precisa de ${size(missing.size() + SPARE_BYTES)} e tem ${size(free)}. Copie um de cada vez: blooder import NOME" } }
+    let failures = if missing.volumes.len() > 0u64 { bring_volumes(from, to, missing.volumes, quit)? } else { 0u64 }
+    failures += bring_images(from, to, missing.images, quit)?
+    say(if failures == 0u64 { "Pronto. Os originais continuam no Docker Desktop." } else { "Terminou com $failures erro(s). Os originais continuam no Docker Desktop." })?
+    failures == 0u64
+}

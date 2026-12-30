@@ -1,0 +1,36 @@
+namespace cli
+
+priv fn volume(name: str, bytes: u64, nameless: bool) -> docker_api.Cargo { docker_api.Cargo { name: name.clone(), size: bytes, plain: true, nameless, labels: Map.new<str, str>() } }
+
+priv fn picture(name: str, tagged: bool) -> docker_api.Image { docker_api.Image { id: name.clone(), name: name.clone(), tagged, size: 10u64, created: 0i64 } }
+
+priv fn desktop() -> Haul { Haul { volumes: [volume("dados", 30u64, false), volume("f00d", 5u64, true)], images: [picture("web:1", true), picture("sem nome", false)] } }
+
+test "asking for everything leaves nameless things out, asking by name brings them" {
+    let volumes = picked(desktop(), "volumes")
+    assert volumes.volumes.len() == 1u64 && volumes.volumes[0].name == "dados" && volumes.images.len() == 0u64 && volumes.size() == 30u64
+    assert picked(desktop(), "images").images.len() == 1u64
+    assert picked(desktop(), "f00d").volumes.len() == 1u64 && picked(desktop(), "web:1").images.len() == 1u64
+    assert picked(desktop(), "nada").size() == 0u64
+}
+
+test "what is already here is never copied over" {
+    let missing = desktop().without(Haul { volumes: [volume("dados", 1u64, false)], images: [picture("web:1", true)] })
+    assert missing.volumes.len() == 1u64 && missing.volumes[0].name == "f00d"
+    assert missing.images.len() == 1u64 && missing.images[0].name == "sem nome"
+}
+
+test "a volume in use says who is using it" {
+    let list = docker_api.parse_containers(r#"[{"Id":"a","Names":["/banco"],"Image":"x","State":"running","Status":"Up","Mounts":[{"Type":"volume","Name":"dados"}]},{"Id":"b","Names":["/velho"],"Image":"x","State":"exited","Status":"Exited (0)","Mounts":[{"Type":"volume","Name":"livre"}]}]"#)?
+    assert busy_with(list, "dados") == "banco" && busy_with(list, "livre") == ""
+}
+
+test "a copy with another size or missing is wrong" {
+    let sent: Vec<docker_api.Cargo> = [volume("a", 3u64, false), volume("b", 4u64, false), volume("c", 5u64, false)]
+    assert wrong_copies(sent, [volume("a", 3u64, false), volume("b", 1u64, false)]) == ["b", "c"]
+}
+
+test "the list shows sizes and how to copy" {
+    let text = haul_text(desktop())
+    assert text.contains("dados  30 B") && text.contains("f00d  5 B  (sem nome)") && text.contains("web:1") && text.contains("blooder import volumes")
+}

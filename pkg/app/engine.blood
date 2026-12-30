@@ -181,8 +181,8 @@ priv fn things(at: transport.Endpoint, kind: docker_api.Kind, quit: std.sync.Ato
 
 fn short(id: str) -> str { docker_api.short_id(id.replace("sha256:", "")) }
 
-priv fn pull(h: Hub, at: transport.Endpoint, image: str) needs { docker_api.Io, WakeSys } fails { docker_api.ApiError } {
-    let stream = docker_api.open_pull(at, image, h.quit)?
+priv fn pull(h: Hub, at: transport.Endpoint, image: str, login: str) needs { docker_api.Io, WakeSys } fails { docker_api.ApiError } {
+    let stream = docker_api.open_pull(at, image, login, h.quit)?
     defer stream.close()
     let p = docker_api.Pull.new()
     let heard = std.bytes.Bytes.new()
@@ -246,7 +246,7 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
             h.tell(.Loaded(docker_api.list(at, h.quit)?))
             h.tell(.Ran(id))
         }
-        .Pull(image) => pull(h, at, image)?
+        .Pull(image) => pull(h, at, image, docker_api.login_for(look.folder, engine.commands_folder(h.tools.home), image))?
         .Disk => h.tell(.Disked(.Some(docker_api.disk(at, h.quit)?)))
         .Prune(what) => h.tell(.Freed(docker_api.prune(at, what, h.quit)?))
         .Compose { project, action } => {

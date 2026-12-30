@@ -1,0 +1,37 @@
+namespace docker_api
+
+const ONE_VOLUME: str = r#"{"Name":"loja_dados","Driver":"local","Labels":{"com.docker.compose.project":"loja"},"Options":null,"UsageData":{"Size":30,"RefCount":0}}"#
+
+test "volumes and sizes are read from new and old engines" {
+    for json in ["{\"VolumeUsage\":{\"Items\":[$ONE_VOLUME]}}", "{\"Volumes\":[$ONE_VOLUME]}"] {
+        let list = parse_cargo(json)?
+        assert list.len() == 1u64 && list[0].name == "loja_dados" && list[0].size == 30u64 && list[0].plain && !list[0].nameless
+        assert list[0].labels.lookup("com.docker.compose.project") == .Some("loja")
+    }
+    assert parse_cargo("{}")?.len() == 0u64
+}
+
+test "volumes that live elsewhere or have no name are told apart" {
+    let list = parse_cargo(r#"{"Volumes":[{"Name":"a","Driver":"local","Options":{"type":"nfs"}},{"Name":"b","Driver":"nuvem"},{"Name":"c","Driver":"local","Labels":{"com.docker.volume.anonymous":""},"UsageData":{"Size":-1}}]}"#)?
+    assert !list[0].plain && !list[1].plain
+    assert list[2].plain && list[2].nameless && list[2].size == 0u64
+}
+
+test "the original volume is only read, and the labels travel" {
+    let labels = Map.new<str, str>()
+    labels.insert("projeto", "loja")
+    let body = holder_body("dados", labels, true)
+    assert body.contains("\"ReadOnly\":true") && body.contains("\"Source\":\"dados\"") && body.contains("\"projeto\":\"loja\"")
+    assert holder_body("dados", labels, false).contains("\"ReadOnly\":false")
+}
+
+test "a copy cut in the middle is noticed" {
+    let whole = Vec.filled<u8>(2048u64, 7u8)
+    for i in 1024u64..2048u64 { whole[i] = 0u8 }
+    let tail: Vec<u8> = []
+    for i in 0u64..4u64 { keep_tail(mut tail, whole.view_of()[i * 512u64..(i + 1u64) * 512u64]) }
+    assert tail.len() == EMPTY_TAR && sealed(tail.view_of())
+    keep_tail(mut tail, b"{\"message\":\"disco com defeito\"}")
+    assert !sealed(tail.view_of())
+    assert !sealed(whole.view_of()[1100u64..2048u64])
+}

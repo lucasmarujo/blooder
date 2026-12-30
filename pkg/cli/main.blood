@@ -1,6 +1,6 @@
 namespace cli
 
-const USAGE: str = "uso: blooder <comando>\n\n  up      liga um projeto Compose: blooder up [arquivo ou pasta]\n  down    derruba um projeto Compose e guarda os volumes: blooder down [arquivo ou pasta]\n  status  mostra qual motor está ligado\n  disk    mostra o espaço usado\n  start   instala, se precisar, e liga o motor do Blooder\n  stop    desliga o motor do Blooder\n  doctor  procura problemas\n  remove  apaga o motor do Blooder e tudo que está dentro dele\n"
+const USAGE: str = "uso: blooder <comando>\n\n  up      liga um projeto Compose: blooder up [arquivo ou pasta]\n  down    derruba um projeto Compose e guarda os volumes: blooder down [arquivo ou pasta]\n  status  mostra qual motor está ligado\n  disk    mostra o espaço usado\n  start   instala, se precisar, e liga o motor do Blooder\n  import  copia volumes e imagens do Docker Desktop: blooder import [volumes, images ou um nome]\n  stop    desliga o motor do Blooder\n  doctor  procura problemas\n  remove  apaga o motor do Blooder e tudo que está dentro dele\n"
 const KB: u64 = 1024u64
 const UNITS: [str; 4] = ["KB", "MB", "GB", "TB"]
 
@@ -40,7 +40,7 @@ priv fn system_compose(action: docker_api.ComposeAction, path: str) -> u8 needs 
     }
 }
 
-fn takes_word(command: str) -> bool { command == "remove" || command == "serve" || compose_action(command) is .Some(_) }
+fn takes_word(command: str) -> bool { command == "remove" || command == "serve" || command == "import" || compose_action(command) is .Some(_) }
 
 fn engine_title(at: transport.Endpoint) -> str { if at is .Pipe { path } && path == engine.PIPE { "Motor do Blooder ligado" } else { "Docker deste computador ligado" } }
 
@@ -96,7 +96,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(USAGE)?
             return 2u8
         }
-        if args[0] == "serve" || args[0] == "start" || args[0] == "stop" || args[0] == "doctor" || args[0] == "remove" || compose_action(args[0]) is .Some(_) {
+        if args[0] == "serve" || args[0] == "start" || args[0] == "stop" || args[0] == "doctor" || args[0] == "remove" || args[0] == "import" || compose_action(args[0]) is .Some(_) {
             if std.os.target() is .Windows {
                 provide { engine.HostSys } { return motor(args)? }
             } else if compose_action(args[0]) is .Some(action) {

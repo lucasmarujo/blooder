@@ -29,11 +29,13 @@ priv fn alive(quit: std.sync.Atomic<u32>) -> bool needs { docker_api.Io } {
 priv fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
 
 priv fn install_commands(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
-    if engine.has_commands(at) { return }
-    for step in [engine.Step.GetCommands, .Context] {
-        say("${step.text()}...")?
-        step.run(at)?
+    if !engine.has_commands(at) {
+        for step in [engine.Step.GetCommands, .Context] {
+            say("${step.text()}...")?
+            step.run(at)?
+        }
     }
+    engine.repair_login(at)?
 }
 
 priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
@@ -42,6 +44,7 @@ priv fn install(at: engine.Places) needs { std.sys.Fs, std.sys.Process, std.sys.
         say("${step.text()}...")?
         step.run(at)?
     }
+    engine.repair_login(at)?
 }
 
 priv fn start(program: str, quit: std.sync.Atomic<u32>) needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
@@ -93,6 +96,7 @@ priv fn doctor(quit: std.sync.Atomic<u32>) -> u8 needs { docker_api.Io, engine.H
     let answers = up && alive(quit)
     say(check_line(answers, "Motor respondendo", "Veja as últimas linhas do motor aqui embaixo."))?
     say(check_line(engine.has_commands(places("", home()?, plugins())), "Comandos do Blooder", "Rode: blooder start"))?
+    say(check_line(!engine.login_lost(places("", home()?, plugins())), "Login do Docker", "Rode: blooder start"))?
     if up && !answers { say(engine.last_words()?)? }
     if have is .Yes && up && answers { 0u8 } else { 1u8 }
 }
@@ -105,7 +109,7 @@ priv fn remove(word: str) needs { engine.HostSys, std.sys.Clock, std.sys.Env, st
     say("Motor apagado.")?
 }
 
-priv fn obey(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { engine.Trouble, std.sys.IoError } {
+priv fn obey(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { docker_api.ApiError, engine.Trouble, std.sys.IoError } {
     let quit = std.sync.Atomic.new<u32>(0u32)
     if args[0] == "serve" { return if engine.keep_serving(home()?, args.len() == 2u64)? { 0u8 } else { 1u8 } }
     if args[0] == "doctor" { return doctor(quit)? }
@@ -113,6 +117,7 @@ priv fn obey(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sy
         let project = project_at(if args.len() == 2u64 { args[1].clone() } else { "" })?
         return if compose(engine.program()?, action, project, quit)? { 0u8 } else { 1u8 }
     }
+    if args[0] == "import" { return if import(engine.program()?, if args.len() == 2u64 { args[1].clone() } else { "" }, quit)? { 0u8 } else { 1u8 } }
     if args[0] == "start" { start(engine.program()?, quit)? } else if args[0] == "stop" { stop()? } else { remove(if args.len() == 2u64 { args[1].clone() } else { "" })? }
     0u8
 }
@@ -123,6 +128,10 @@ fn motor(args: Vec<str>) -> u8 needs { docker_api.Io, engine.HostSys, std.sys.Cl
             std.sys.Stdio.eprintln(message)
             1u8
         }
-        _ => ?
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+        e => {
+            std.sys.Stdio.eprintln(e.text())
+            1u8
+        }
     }
 }

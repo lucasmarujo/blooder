@@ -47,7 +47,7 @@ pub fn Step.text(s: Step) -> str {
         .GetEngine => "Baixando o motor (79 MB)"
         .MakeLinux => "Criando o Linux do Blooder"
         .Install => "Instalando o motor"
-        .GetCommands => "Preparando os comandos do Blooder (na primeira vez baixa até 151 MB)"
+        .GetCommands => "Preparando os comandos do Blooder (na primeira vez baixa até 154 MB)"
         .Context => "Avisando o comando docker"
     }
 }
@@ -56,7 +56,9 @@ fn Places.cache(p: Places) -> str { std.path.join(p.home, "cache") }
 
 fn Places.disk(p: Places) -> str { std.path.join(p.home, "engine") }
 
-fn Places.commands(p: Places) -> str { std.path.join(p.home, "cli") }
+pub fn commands_folder(home: str) -> str { if home == "" { "" } else { std.path.join(home, "cli") } }
+
+fn Places.commands(p: Places) -> str { commands_folder(p.home) }
 
 pub fn docker_program(home: str) -> str needs { std.sys.Fs } {
     let own = std.path.join(std.path.join(home, "cli"), DOCKER)
@@ -72,7 +74,7 @@ priv fn finds_plugin(home: str, name: str) -> bool needs { std.sys.Fs, std.sys.P
 
 pub fn has_commands(p: Places) -> bool needs { std.sys.Fs, std.sys.Process } {
     let own = std.path.join(p.commands(), DOCKER)
-    (std.sys.Fs.exists(own) ?? false) && own_compose(p.home) is .Some(_) && finds_plugin(p.home, "compose") && finds_plugin(p.home, "buildx")
+    (std.sys.Fs.exists(own) ?? false) && (std.sys.Fs.exists(std.path.join(p.commands(), WINCRED_FILE)) ?? false) && own_compose(p.home) is .Some(_) && finds_plugin(p.home, "compose") && finds_plugin(p.home, "buildx")
 }
 
 fn only_ours(found: str, commands: str) -> bool {
@@ -207,6 +209,7 @@ priv fn get_commands(p: Places) needs { std.sys.Fs, std.sys.Process } fails { Tr
         let _ = run(tar, ["-xf", zip.clone(), "-C", p.commands(), "--strip-components", "1", "docker/$DOCKER"], SLOW_S)?
         let _: Option<()> = try std.sys.Fs.remove(zip)
     }
+    bring(p, WINCRED_FILE, WINCRED_URL, WINCRED_SUM, p.commands())?
     bring(p, COMPOSE_FILE, COMPOSE_URL, COMPOSE_SUM, p.commands())?
     if !finds_plugin(p.home, "compose") { lend(p, COMPOSE_FILE)? }
     if !finds_plugin(p.home, "buildx") { bring(p, BUILDX_FILE, BUILDX_URL, BUILDX_SUM, p.plugins)? }

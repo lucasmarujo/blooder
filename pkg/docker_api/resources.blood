@@ -331,7 +331,7 @@ pub fn Pull.amount(p: Pull) -> (u64, u64) {
     (current, total)
 }
 
-priv fn encoded(text: str) -> str {
+fn encoded(text: str) -> str {
     let out = ""
     std.url.encode_component(mut out, text)
     out
@@ -400,9 +400,12 @@ pub fn prune(at: transport.Endpoint, what: Prune, quit: std.sync.Atomic<u32>) ->
     wire.SpaceReclaimed
 }
 
-pub fn open_pull(at: transport.Endpoint, image: str, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
-    Stream.open(at, "POST", "/images/create?fromImage=${encoded(with_tag(image))}", quit)?
+fn pull_head(image: str, login: str) -> str {
+    let auth = if login == "" { "" } else { "X-Registry-Auth: $login\r\n" }
+    "POST /images/create?fromImage=${encoded(with_tag(image))} HTTP/1.1\r\nHost: docker\r\n${auth}Content-Length: 0\r\n\r\n"
 }
+
+pub fn open_pull(at: transport.Endpoint, image: str, login: str, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } { Stream.start(at, pull_head(image, login), HEAD_OK, quit)? }
 
 fn create_body(image: str, host_port: u16, port: u16) -> str {
     let exposed: Map<str, EmptyWire> = Map.new<str, EmptyWire>()
