@@ -4,7 +4,7 @@ O Blooder é grátis para instalar e usar. Não pode copiar, redistribuir, modif
 
 ## Windows 10 ou 11 (64 bits)
 
-1. Baixe `Blooder-0.1.0-windows-x64.exe` e abra.
+1. Baixe `Blooder-0.2.0-windows-x64.exe` e abra.
 2. Se aparecer o aviso azul do Windows, veja [O aviso do Windows](#o-aviso-do-windows).
 3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB do motor e até 154 MB dos comandos do Blooder (`docker` e Compose).
 4. Abra um terminal novo e rode:
@@ -38,6 +38,8 @@ Computadores de empresa podem bloquear programas sem assinatura. Nesse caso, fal
 
 O Blooder usa o Docker que já está no computador. Se faltar, ele mostra o comando para instalar.
 
+A 0.2.0 ainda não foi testada no Linux. Por enquanto, use os arquivos da [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0).
+
 Debian 12, Ubuntu 22.04 ou mais novos:
 
 ```sh
@@ -61,14 +63,14 @@ Ainda não existe versão para macOS, e não há data. O que falta está na [fas
 
 O resultado precisa ser igual ao desta tabela, que também vem em `SHA256SUMS-windows.txt` e `SHA256SUMS-linux.txt`. Maiúsculas e minúsculas não fazem diferença.
 
-| Arquivo da 0.1.0 | SHA-256 |
+| Arquivo | SHA-256 |
 |---|---|
-| `Blooder-0.1.0-windows-x64.exe` | `6381be5a895e41dd0d2f6657d6cd6cbcda984e4ee5e0ab6a47454832dda020fb` |
+| `Blooder-0.2.0-windows-x64.exe` | `a9d302e93584a29f2d1379cee435338f79ab2012aa7ef17f4362d1ab031fdd04` |
 | `blooder_0.1.0_amd64.deb` | `63199215dea8fe1bb527ac01eeb811034b47c4d2450dd3a6711ade7a479df78a` |
 | `blooder-0.1.0-linux-x86_64.tar.gz` | `1e72a89b07966f62b10a6afc85eecf303e8ae584c93f2b03bb62c83885fefce1` |
 
 ```powershell
-Get-FileHash .\Blooder-0.1.0-windows-x64.exe
+Get-FileHash .\Blooder-0.2.0-windows-x64.exe
 ```
 
 ```sh
