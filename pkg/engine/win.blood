@@ -45,6 +45,7 @@ pub shareable extern service HostSys {
     fn close_handle(handle: u64) -> i32 = "CloseHandle"
     fn join_port(handle: u64, port: u64, key: u64, threads: u32) -> u64 = "CreateIoCompletionPort"
     fn next_done(port: u64, mut count: u32, mut key: u64, mut op: u64, timeout_ms: u32) -> i32 = "GetQueuedCompletionStatus"
+    fn disk_free(@ptr folder: [u16], mut free: u64, mut total: u64, mut all: u64) -> i32 = "GetDiskFreeSpaceExW"
     fn heap() -> u64 = "GetProcessHeap"
     fn heap_alloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc"
     fn heap_free(heap: u64, flags: u32, at: u64) -> i32 = "HeapFree"
@@ -80,6 +81,14 @@ fn failed(what: str) -> std.sys.IoError needs { HostSys } { std.sys.win_error_to
 fn wide(text: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(text) }
 
 fn shut(handle: u64) needs { HostSys } { if handle != 0u64 { let _ = HostSys.close_handle(handle) } }
+
+pub fn free_space(folder: str) -> u64 needs { HostSys } fails { std.sys.IoError } {
+    let free = 0u64
+    let total = 0u64
+    let all = 0u64
+    if HostSys.disk_free(wide(folder).view_of(), mut free, mut total, mut all) == 0i32 { fail failed(folder) }
+    free
+}
 
 fn Slot.new() -> Slot needs { HostSys } fails { std.sys.IoError } {
     let at = HostSys.heap_alloc(HostSys.heap(), 0u32, HEAD_BYTES + bridge.MAX_BODY)

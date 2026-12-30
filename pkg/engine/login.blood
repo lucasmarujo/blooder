@@ -1,0 +1,43 @@
+namespace engine
+
+const WINCRED_FILE: str = "docker-credential-wincred.exe"
+const WINCRED_URL: str = "https://github.com/docker/docker-credential-helpers/releases/download/v0.9.14/docker-credential-wincred-v0.9.14.windows-amd64.exe"
+const WINCRED_SUM: str = "9c775ddb9178d1b13c209faad9b851ce414d0099745f7dd557300ae54d50829f"
+const DESKTOP_FILE: str = "docker-credential-desktop.exe"
+const DESKTOP_STORE: str = "desktop"
+const OWN_STORE: str = "wincred"
+const STORE_KEY: str = "\"credsStore\""
+
+@derive(std.Json) struct StoreWire { @std.Json(default: true) credsStore: str }
+
+priv fn store_of(json: str) -> str { (std.json.decode<StoreWire>(json) ?? StoreWire { credsStore: "" }).credsStore }
+
+fn with_own_store(json: str) -> Option<str> {
+    if store_of(json) != DESKTOP_STORE { return .None }
+    let key = json.find(STORE_KEY) ?? json.len()
+    let start = json.find_from("\"$DESKTOP_STORE\"", key) ?? json.len()
+    if start == json.len() || json[key + STORE_KEY.len()..start].trim() != ":" { return .None }
+    let fixed = "${json[0u64..start]}\"$OWN_STORE\"${json[start + DESKTOP_STORE.len() + 2u64..json.len()]}"
+    if store_of(fixed) == OWN_STORE { .Some(fixed) } else { .None }
+}
+
+fn Places.login_file(p: Places) -> str { std.path.join(std.path.parent_in(std.path.host_flavor(), p.plugins) ?? "", "config.json") }
+
+fn switch_store(p: Places) needs { std.sys.Fs } fails { Trouble } {
+    let path = p.login_file()
+    if with_own_store(std.sys.Fs.read_text(path) ?? "") is .Some(fixed) {
+        let part = "$path.blooder"
+        let saved = try {
+            std.sys.write_text(part, fixed)?
+            std.sys.Fs.rename(part, path)?
+        }
+        if saved is .Err(_) { fail Trouble { message: "Não consegui arrumar o login do Docker em $path." } }
+    }
+}
+
+pub fn login_lost(p: Places) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if store_of(std.sys.Fs.read_text(p.login_file()) ?? "") != DESKTOP_STORE { return false }
+    (try run("where.exe", ["$$PATH:$DESKTOP_FILE"], QUICK_S)) is .Err(_)
+}
+
+pub fn repair_login(p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } { if login_lost(p) { switch_store(p)? } }

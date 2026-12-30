@@ -20,6 +20,10 @@ priv fn live() -> State {
     s
 }
 
+priv fn used(id: str, cpu: u64, clock: u64, megas: u64) -> Reading {
+    Reading { id: id.clone(), usage: docker_api.Usage { cpu_total: cpu, system_total: clock, cpus: 1u64, memory: megas * 1048576u64 } }
+}
+
 priv fn items(s: State) -> u64 {
     let n = 0u64
     for r in s.rows { if r is .Item { .. } { n += 1u64 } }
@@ -125,8 +129,8 @@ test "the mouse reaches the rows and the wheel moves the list" {
     w.input_with(mut s, .Wheel { x: 500.0, y: 400.0, dy: 40.0 }, draw, step)
     assert s.scroll == 40.0
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Down { x: 500.0, y: 230.0 }, draw, step)
-    w.input_with(mut s, .Up { x: 500.0, y: 230.0 }, draw, step)
+    w.input_with(mut s, .Down { x: 500.0, y: 246.0 }, draw, step)
+    w.input_with(mut s, .Up { x: 500.0, y: 246.0 }, draw, step)
     assert s.selected == .Some("loja-api")
 }
 
@@ -148,10 +152,11 @@ test "the live list is grouped by project with loose containers last" {
 test "a refresh keeps the selection, the closed projects and the last numbers" {
     let s = live()
     send(mut s, .Pick("b"))
-    send(mut s, .Measured([Reading { id: "b", cpu: .Some(5.0), memory_mb: 10.0 }]))
+    send(mut s, .Measured([used("b", 0u64, 1000u64, 10u64)]))
+    send(mut s, .Measured([used("b", 50u64, 2000u64, 10u64)]))
     send(mut s, .ToggleProject(1u64))
     send(mut s, .Loaded([found("0", "aaa", .Running), found("b", "loja", .Running), found("c", "", .Stopped)]))
-    assert s.selected == .Some("b") && s.containers[1].cpu == .Some(5.0) && s.history.len() == 1u64
+    assert s.selected == .Some("b") && s.containers[1].cpu is .Some(cpu) && std.f32.abs(cpu - 5.0) < 0.01 && s.containers[1].last is .Some(_) && s.history.len() == 1u64
     assert !s.projects[2].open && s.projects[1].open
     send(mut s, .Loaded([found("c", "", .Stopped)]))
     assert s.selected is .None && s.history.len() == 0u64
@@ -188,12 +193,49 @@ test "without docker nothing is sent and nothing is watched" {
     assert s.outbox.len() == 0u64
 }
 
-test "only visible running containers are measured" {
+test "the total adds every running container, shown or not" {
+    let s = live()
+    assert s.total() is .None
+    send(mut s, .Measured([used("a", 0u64, 1000u64, 100u64), used("b", 0u64, 1000u64, 28u64)]))
+    assert s.total() is .None
+    send(mut s, .Measured([used("a", 100u64, 2000u64, 100u64)]))
+    assert s.total() is .None
+    send(mut s, .Measured([used("b", 200u64, 2000u64, 28u64)]))
+    send(mut s, .Typed { field: .Search, text: "nada-disso" })
+    assert s.total() is .Some(sum) && std.f32.abs(sum.cpu - 30.0) < 0.01 && sum.memory_mb == 128.0
+    send(mut s, .Loaded([found("a", "loja", .Stopped), found("b", "loja", .Stopped)]))
+    assert s.total() == .Some(Sample { cpu: 0.0, memory_mb: 0.0 })
+}
+
+test "the total is written under the column names" {
+    let s = sample_state(0u64)
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let columns = ui.key("root").child("main").child("columns")
+    assert w.a11y.node(columns.child("cpu").child("total")) is .Some(_)
+    assert w.a11y.node(columns.child("memory").child("total")) is .Some(_)
+}
+
+test "containers out of sight are measured a few at a time, and all get their turn" {
+    let s = State.new([], [])
+    let many: Vec<docker_api.Container> = []
+    for i in 0..200 { many.push(found("id-${i}", "loja", .Running)) }
+    send(mut s, .Loaded(move many))
+    for round in 0u64..20u64 {
+        let ids = s.watched()
+        assert ids.len() <= 18u64 + SWEEP
+        send(mut s, .Measured([used(id, round, 1000u64 + round, 1u64) for id in ids]))
+    }
+    assert s.total() is .Some(sum) && sum.memory_mb == 200.0
+}
+
+test "only a bounded number of running containers is measured" {
     let s = State.new([], [])
     let many: Vec<docker_api.Container> = []
     for i in 0..5000 { many.push(found("id-${i}", "loja", .Running)) }
     send(mut s, .Loaded(move many))
-    assert s.watched().len() > 0u64 && s.watched().len() <= 18u64
+    assert s.watched().len() > 0u64 && s.watched().len() <= 18u64 + SWEEP
     s.hidden = true
     assert s.watched().len() == 0u64
     s.hidden = false
@@ -205,7 +247,7 @@ test "only visible running containers are measured" {
 test "the history keeps a fixed size" {
     let s = live()
     send(mut s, .Pick("a"))
-    for _ in 0..100 { send(mut s, .Measured([Reading { id: "a", cpu: .Some(1.0), memory_mb: 1.0 }])) }
+    for i in 0u64..100u64 { send(mut s, .Measured([used("a", i, 1000u64 + i * 100u64, 1u64)])) }
     assert s.history.len() == HISTORY
 }
 
@@ -269,19 +311,19 @@ test "the scrollbar can be dragged and the page keys move the list" {
     w.input_with(mut s, .Key { key: .Home }, draw, step)
     assert s.scroll == 0.0
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Down { x, y: 170.0 }, draw, step)
+    w.input_with(mut s, .Down { x, y: 186.0 }, draw, step)
     assert s.scroll == 0.0
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Move { x, y: 270.0 }, draw, step)
+    w.input_with(mut s, .Move { x, y: 286.0 }, draw, step)
     let first = s.scroll
     assert first > 500.0
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Move { x, y: 730.0 }, draw, step)
     assert s.scroll == s.content_h - s.view_h
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Move { x, y: 270.0 }, draw, step)
+    w.input_with(mut s, .Move { x, y: 286.0 }, draw, step)
     assert s.scroll == first
-    w.input_with(mut s, .Up { x, y: 270.0 }, draw, step)
+    w.input_with(mut s, .Up { x, y: 286.0 }, draw, step)
 }
 
 test "the advice is drawn and its command goes to the clipboard" {

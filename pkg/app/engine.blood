@@ -181,8 +181,8 @@ priv fn things(at: transport.Endpoint, kind: docker_api.Kind, quit: std.sync.Ato
 
 fn short(id: str) -> str { docker_api.short_id(id.replace("sha256:", "")) }
 
-priv fn pull(h: Hub, at: transport.Endpoint, image: str) needs { docker_api.Io, WakeSys } fails { docker_api.ApiError } {
-    let stream = docker_api.open_pull(at, image, h.quit)?
+priv fn pull(h: Hub, at: transport.Endpoint, image: str, login: str) needs { docker_api.Io, WakeSys } fails { docker_api.ApiError } {
+    let stream = docker_api.open_pull(at, image, login, h.quit)?
     defer stream.close()
     let p = docker_api.Pull.new()
     let heard = std.bytes.Bytes.new()
@@ -246,11 +246,11 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
             h.tell(.Loaded(docker_api.list(at, h.quit)?))
             h.tell(.Ran(id))
         }
-        .Pull(image) => pull(h, at, image)?
+        .Pull(image) => pull(h, at, image, docker_api.login_for(look.folder, engine.commands_folder(h.tools.home), image))?
         .Disk => h.tell(.Disked(.Some(docker_api.disk(at, h.quit)?)))
         .Prune(what) => h.tell(.Freed(docker_api.prune(at, what, h.quit)?))
         .Compose { project, action } => {
-            docker_api.compose(project, action, engine.docker_program(h.tools.home), if h.uses_own() { engine.endpoint() } else { "" })?
+            docker_api.compose(project, action, docker_api.ComposeTool.pick(engine.own_compose(h.tools.home), engine.docker_program(h.tools.home)), if h.uses_own() { engine.endpoint() } else { "" })?
             h.refresh.store(1u32, .Release)
             h.tell(.Composed { name: project.name.clone(), error: "" })
         }
@@ -361,22 +361,16 @@ fn run_shell(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs,
     }
 }
 
-priv fn measure(h: Hub, look: docker_api.Lookup, ids: Vec<str>, before: Map<str, docker_api.Usage>, mut now: Map<str, docker_api.Usage>) -> Vec<Reading> needs { docker_api.Io, std.sys.Fs } {
+priv fn measure(h: Hub, look: docker_api.Lookup, ids: Vec<str>) -> Vec<Reading> needs { docker_api.Io, std.sys.Fs } {
     let out: Vec<Reading> = []
     let at = match try h.locate(look) {
         .Ok(found) => found
         .Err(_) => return out
     }
     for id in ids {
+        if h.stopping() { break }
         match try docker_api.usage(at, id, h.quit) {
-            .Ok(u) => {
-                let cpu: Option<f32> = match try before.get(id) {
-                    .Ok(old) => .Some(u.cpu_percent(old))
-                    .Err(_) => .None
-                }
-                out.push(Reading { id: id.clone(), cpu, memory_mb: megabytes_of(u.memory) })
-                let _ = now.put(id.clone(), u)
-            }
+            .Ok(usage) => out.push(Reading { id: id.clone(), usage })
             .Err(e) => if !(e is .Refused { .. }) { break }
         }
     }
@@ -384,14 +378,13 @@ priv fn measure(h: Hub, look: docker_api.Lookup, ids: Vec<str>, before: Map<str,
 }
 
 fn run_stats(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
-    let before: Map<str, docker_api.Usage> = Map.new<str, docker_api.Usage>()
+    let measured = false
     while !h.stopping() {
         let ids = h.watched.with(|mut w| w.clone())
-        let now: Map<str, docker_api.Usage> = Map.new<str, docker_api.Usage>()
-        let readings = measure(h, look, ids, before, mut now)
-        let fresh = readings.len() > 0u64 && before.len() == 0u64
-        before = move now
-        if readings.len() > 0u64 { h.tell(.Measured(move readings)) }
+        let readings = measure(h, look, ids)
+        let fresh = readings.len() > 0u64 && !measured
+        measured = readings.len() > 0u64
+        if measured { h.tell(.Measured(move readings)) }
         h.rest(if fresh { STATS_MS / 2u64 } else { STATS_MS })
     }
 }

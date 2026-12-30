@@ -22,7 +22,7 @@ pub fn Stream.write(mut s: Stream, bytes: [u8]) needs { Io } fails { ApiError } 
     try { s.conn.write_all(bytes, WRITE_MS)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
 }
 
-priv fn Stream.start(at: transport.Endpoint, head: str, want: u16, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
+fn Stream.start(at: transport.Endpoint, head: str, want: u16, quit: std.sync.Atomic<u32>) -> Stream needs { Io } fails { ApiError } {
     let conn = try { transport.Conn.open(at)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
     let s = Stream { conn: move conn, decoder: http.ChunkedDecoder.new(), chunked: false, ready: std.bytes.Bytes.new(), framed: false }
     errdefer s.close()
@@ -87,6 +87,8 @@ pub fn Stream.next(mut s: Stream, mut out: std.bytes.Bytes, nap_ms: i64) -> Tick
     s.ready.clear()
     .Data
 }
+
+fn Stream.whole(s: Stream) -> bool { !s.chunked || s.decoder.is_done() }
 
 pub fn Stream.close(move s: Stream) needs { Io } {
     let Stream { conn, decoder: _, chunked: _, ready: _, framed: _ } = move s

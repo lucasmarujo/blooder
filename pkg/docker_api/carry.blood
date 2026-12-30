@@ -1,0 +1,149 @@
+namespace docker_api
+
+pub const HOLDER: str = "blooder-import"
+const HOLDER_IMAGE: str = "blooder-import:vazia"
+const HOLDER_FOLDER: str = "/v"
+const EMPTY_TAR: u64 = 1024u64
+const POUR_MS: u32 = 300000u32
+const POUR_NAP_MS: i64 = 1i64
+const PLAIN_DRIVER: str = "local"
+const NAMELESS_LABEL: str = "com.docker.volume.anonymous"
+
+pub struct Cargo { pub name: str, pub size: u64, pub plain: bool, pub nameless: bool, pub labels: Map<str, str> }
+
+@derive(std.Json, Copy) struct CargoUseWire { @std.Json(default: true) Size: i64 }
+
+@derive(std.Json) struct CargoWire {
+    Name: str
+    @std.Json(default: true) Driver: str
+    @std.Json(default: true) Options: Option<Map<str, str>>
+    @std.Json(default: true) Labels: Option<Map<str, str>>
+    @std.Json(default: true) UsageData: Option<CargoUseWire>
+}
+
+@derive(std.Json) struct CargoItemsWire { @std.Json(default: true) Items: Option<Vec<CargoWire>> }
+
+@derive(std.Json) struct CargoDiskWire {
+    @std.Json(default: true) VolumeUsage: Option<CargoItemsWire>
+    @std.Json(default: true) Volumes: Option<Vec<CargoWire>>
+}
+
+@derive(std.Json) struct HoldOptionsWire { Labels: Map<str, str> }
+
+@derive(std.Json) struct HoldMountWire { Type: str, Source: str, Target: str, ReadOnly: bool, VolumeOptions: HoldOptionsWire }
+
+@derive(std.Json) struct HoldHostWire { Mounts: Vec<HoldMountWire> }
+
+@derive(std.Json) struct HoldWire { Image: str, Cmd: Vec<str>, HostConfig: HoldHostWire }
+
+priv fn cargo_of(w: CargoWire) -> Cargo {
+    let labels: Map<str, str> = match w.Labels { .Some(map) => map.clone(), .None => Map.new<str, str>() }
+    let options = match w.Options { .Some(map) => map.len(), .None => 0u64 }
+    let size = match w.UsageData { .Some(u) => std.num.max(u.Size, 0i64).to_u64(), .None => 0u64 }
+    Cargo { name: w.Name.clone(), size, plain: w.Driver == PLAIN_DRIVER && options == 0u64, nameless: labels.contains(NAMELESS_LABEL), labels }
+}
+
+fn parse_cargo(json: str) -> Vec<Cargo> fails { std.json.Bad } {
+    let w = std.json.decode<CargoDiskWire>(json)?
+    if w.VolumeUsage is .Some(u) && u.Items is .Some(list) { return [cargo_of(x) for x in list] }
+    if w.Volumes is .Some(list) { [cargo_of(x) for x in list] } else { [] }
+}
+
+pub fn cargo(at: transport.Endpoint, quit: std.sync.Atomic<u32>) -> Vec<Cargo> needs { Io } fails { ApiError } {
+    readable(try parse_cargo(get_text(at, "/system/df?type=volume&verbose=1", SLOW_MS, quit)?))?
+}
+
+fn holder_body(volume: str, labels: Map<str, str>, only_read: bool) -> str {
+    let mount = HoldMountWire { Type: "volume", Source: volume.clone(), Target: HOLDER_FOLDER, ReadOnly: only_read, VolumeOptions: HoldOptionsWire { Labels: labels.clone() } }
+    std.json.encode(HoldWire { Image: HOLDER_IMAGE, Cmd: [HOLDER_FOLDER], HostConfig: HoldHostWire { Mounts: [mount] } })
+}
+
+pub fn prepare_holder(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
+    let reply = exchange(at, "POST", "/images/create?fromSrc=-&repo=$HOLDER&tag=vazia", "\0".repeat(EMPTY_TAR), ACTION_MS, quit)?
+    if reply.status != 200u16 { fail refused(reply.status, reply.body) }
+}
+
+pub fn forget_holder(at: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } { remove(at, .Image, HOLDER_IMAGE, quit)? }
+
+pub fn hold(at: transport.Endpoint, volume: str, labels: Map<str, str>, only_read: bool, quit: std.sync.Atomic<u32>) -> str needs { Io } fails { ApiError } {
+    let reply = exchange(at, "POST", "/containers/create?name=$HOLDER", holder_body(volume, labels, only_read), ACTION_MS, quit)?
+    if reply.status != 201u16 { fail refused(reply.status, reply.body) }
+    readable(try std.json.decode<CreatedWire>(std.text.from_utf8_lossy(reply.body)))?.Id
+}
+
+pub fn is_holder(c: Container) -> bool { c.name == HOLDER && c.image.contains(HOLDER) }
+
+fn sealed(tail: [u8]) -> bool {
+    if tail.len() < EMPTY_TAR { return false }
+    for b in tail[tail.len() - EMPTY_TAR..tail.len()] { if b != 0u8 { return false } }
+    true
+}
+
+priv fn keep_tail(mut tail: Vec<u8>, piece: [u8]) {
+    let all = tail.view_of().to_vec()
+    for b in piece[piece.len() - std.num.min(piece.len(), EMPTY_TAR)..piece.len()] { all.push(b) }
+    tail = all.view_of()[all.len() - std.num.min(all.len(), EMPTY_TAR)..all.len()].to_vec()
+}
+
+priv fn send_chunk(mut conn: transport.Conn, piece: [u8]) needs { Io } fails { std.sys.IoError } {
+    let framed = std.bytes.Bytes.new()
+    framed.push_str("${std.text.fmt_hex_u64(piece.len(), 1u64)}\r\n")
+    framed.push_bytes(piece)
+    framed.push_str("\r\n")
+    conn.write_all(framed.view_of(), POUR_MS)?
+}
+
+priv fn send_all(mut from: Stream, mut conn: transport.Conn, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError, std.sys.IoError } {
+    let piece = std.bytes.Bytes.new()
+    let tail: Vec<u8> = []
+    let heard = std.sys.Clock.now()
+    loop {
+        if stopping(quit) { fail ApiError.Cancelled }
+        piece.clear()
+        let tick = from.next(mut piece, POUR_NAP_MS)?
+        if piece.len() > 0u64 {
+            send_chunk(mut conn, piece.view_of())?
+            keep_tail(mut tail, piece.view_of())
+            heard = std.sys.Clock.now()
+        }
+        if tick is .Ended { break }
+        if std.sys.Clock.now() - heard > SLOW_MS * NANOS_PER_MS { fail ApiError.TimedOut }
+    }
+    if !from.whole() || !sealed(tail.view_of()) { fail ApiError.Refused { code: 0u16, message: "A cópia parou no meio." } }
+    conn.write_all(b"0\r\n\r\n", POUR_MS)?
+}
+
+fn pour(mut from: Stream, to: transport.Endpoint, method: str, path: str, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
+    let conn = try { transport.Conn.open(to)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
+    defer conn.close()
+    let head = "$method $path HTTP/1.1\r\nHost: docker\r\nConnection: close\r\nContent-Type: application/x-tar\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let broken: Option<std.sys.IoKind> = .None
+    try {
+        conn.write_all(std.bytes.of_str(head).view_of(), WRITE_MS)?
+        send_all(mut from, mut conn, quit)?
+    } catch {
+        std.sys.IoError { kind, .. } => broken = .Some(kind)
+        _ => ?
+    }
+    let reply = match try reply_of(mut conn, SLOW_MS, quit) {
+        .Ok(found) => found
+        .Err(e) => if broken is .Some(kind) { fail offline(kind) } else { fail e }
+    }
+    if reply.status != 200u16 { fail refused(reply.status, reply.body) }
+    if broken is .Some(kind) { fail offline(kind) }
+    let said = Pull.new()
+    said.feed(reply.body)
+    if said.error != "" { fail ApiError.Refused { code: 0u16, message: said.error.clone() } }
+}
+
+pub fn carry_volume(from: transport.Endpoint, source: str, to: transport.Endpoint, target: str, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
+    let stream = Stream.open(from, "GET", "/containers/$source/archive?path=$HOLDER_FOLDER", quit)?
+    defer stream.close()
+    pour(mut stream, to, "PUT", "/containers/$target/archive?path=/", quit)?
+}
+
+pub fn carry_image(from: transport.Endpoint, name: str, to: transport.Endpoint, quit: std.sync.Atomic<u32>) needs { Io } fails { ApiError } {
+    let stream = Stream.open(from, "GET", "/images/get?names=${encoded(name)}", quit)?
+    defer stream.close()
+    pour(mut stream, to, "POST", "/images/load?quiet=1", quit)?
+}

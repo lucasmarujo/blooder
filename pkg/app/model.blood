@@ -4,6 +4,7 @@ const GROUP_H: f32 = 40.0
 const ITEM_H: f32 = 52.0
 const OVERSCAN: f32 = 104.0
 const HISTORY: u64 = 32u64
+const SWEEP: u64 = 32u64
 const BYTES_PER_MB: f64 = 1048576.0
 const NO_PROJECT: str = "Sem projeto"
 const DEFAULT_VIEW_H: f32 = 600.0
@@ -16,7 +17,7 @@ const DEFAULT_VIEW_H: f32 = 600.0
 
 @derive(Eq, Show) pub enum Link { Demo, Connecting, Online, Offline { reason: str } }
 
-pub struct Reading { id: str, cpu: Option<f32>, memory_mb: f32 }
+pub struct Reading { id: str, usage: docker_api.Usage }
 
 @derive(Copy, Eq) pub struct Sample { cpu: f32, memory_mb: f32 }
 
@@ -29,6 +30,7 @@ pub struct Container {
     status: docker_api.Status
     cpu: Option<f32> = .None
     memory_mb: Option<f32> = .None
+    last: Option<docker_api.Usage> = .None
     busy: bool = false
 }
 
@@ -112,6 +114,7 @@ pub struct State {
     scroll: f32 = 0.0
     view_h: f32 = DEFAULT_VIEW_H
     selected: Option<str> = .None
+    sweep: u64 = 0u64
     history: Vec<Sample> = []
     link: Link = .Connecting
     pending: Vec<Pending> = []
@@ -329,7 +332,29 @@ fn State.watched(s: State) -> Vec<str> {
         if s.rows[ix] is .Item { at: i } && s.containers[i].status is .Running { out.push(s.containers[i].id.clone()) }
     }
     if s.open_at() is .Some(i) && s.containers[i].status is .Running && !out.contains(s.containers[i].id) { out.push(s.containers[i].id.clone()) }
+    s.sweep_into(mut out)
     out
+}
+
+priv fn State.sweep_into(s: State, mut out: Vec<str>) {
+    let count = s.containers.len()
+    let room = out.len() + SWEEP
+    for k in 0..count {
+        if out.len() >= room { return }
+        let i = (s.sweep + k) % count
+        if s.containers[i].status is .Running && !out.contains(s.containers[i].id) { out.push(s.containers[i].id.clone()) }
+    }
+}
+
+fn State.total(s: State) -> Option<Sample> {
+    let sum = Sample { cpu: 0.0, memory_mb: 0.0 }
+    for i in 0..s.containers.len() {
+        if !s.containers[i].status.is_active() { continue }
+        if s.containers[i].status is .Running && (s.containers[i].cpu is .None || s.containers[i].memory_mb is .None) { return .None }
+        sum.cpu += s.containers[i].cpu ?? 0.0
+        sum.memory_mb += s.containers[i].memory_mb ?? 0.0
+    }
+    .Some(sum)
 }
 
 fn State.back(mut s: State) {
@@ -365,6 +390,7 @@ priv fn State.load(mut s: State, move list: Vec<docker_api.Container>) {
         if c.status is .Running && (try old.get(c.id)) is .Ok(i) {
             next.cpu = s.containers[i].cpu
             next.memory_mb = s.containers[i].memory_mb
+            next.last = s.containers[i].last
         }
         containers.push(move next)
     }
@@ -389,12 +415,18 @@ priv fn State.is_pending(s: State, id: str) -> bool {
 priv fn State.measure(mut s: State, readings: Vec<Reading>) {
     for r in readings {
         if s.find(r.id) is .Some(i) && s.containers[i].status is .Running {
-            if r.cpu is .Some(cpu) { s.containers[i].cpu = .Some(cpu) }
-            s.containers[i].memory_mb = .Some(r.memory_mb)
-            if s.is_selected(i) && r.cpu is .Some(cpu) {
-                if s.history.len() >= HISTORY { let _ = s.history.try_remove(0u64) }
-                s.history.push(Sample { cpu, memory_mb: r.memory_mb })
+            let memory_mb = megabytes_of(r.usage.memory)
+            s.containers[i].memory_mb = .Some(memory_mb)
+            if s.containers[i].last is .Some(old) {
+                let cpu = r.usage.cpu_percent(old)
+                s.containers[i].cpu = .Some(cpu)
+                if s.is_selected(i) {
+                    if s.history.len() >= HISTORY { let _ = s.history.try_remove(0u64) }
+                    s.history.push(Sample { cpu, memory_mb })
+                }
             }
+            s.containers[i].last = .Some(r.usage)
+            s.sweep = i + 1u64
         }
     }
 }

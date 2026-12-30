@@ -73,7 +73,8 @@ Em [medicoes.md](medicoes.md).
 ## Dados
 
 - A lista vem inteira uma vez. Depois, só quando o Docker avisa que algo mudou, no máximo uma vez por segundo.
-- CPU e memória são lidas a cada 2 segundos, só dos containers rodando que aparecem na tela e do que está aberto ao lado.
+- CPU e memória são lidas a cada 2 segundos, dos containers rodando que aparecem na tela e do que está aberto ao lado.
+- O total embaixo de "CPU" e "Memória" soma todos os containers rodando. Os que estão fora da tela são lidos em rodízio, até 32 por vez, para não pesar. Até todos terem sido lidos, aparece "…".
 - Um botão apertado vira "Aguarde…" até o Docker confirmar. Se ele recusar, o motivo aparece num aviso.
 - Remover só aparece com o container parado, pede confirmação, não força e não apaga volumes.
 - Sem Docker, o app tenta de novo sozinho, com espera de 1 a 15 segundos.

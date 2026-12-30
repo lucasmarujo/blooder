@@ -43,10 +43,39 @@ test "limits are saved, and a broken file means the standard ones" {
 
 test "our own docker command is used only when it is there" {
     provide { std.sys.Fs = std.sys.MemFs } {
-        assert docker_program("/h") == "docker.exe"
+        assert docker_program("/h") == (if std.os.target() is .Windows { "docker.exe" } else { "docker" })
+        assert own_compose("/h") is .None
         std.sys.Fs.make_dir_all("/h/cli")?
         std.sys.write_text(std.path.join("/h/cli", "docker.exe"), "x")?
         assert docker_program("/h").contains("cli")
+        std.sys.write_text(std.path.join("/h/cli", COMPOSE_FILE), "x")?
+        assert own_compose("/h") is .Some(path) && path.contains("cli")
+    }
+}
+
+test "the terminal is only switched to us when there is no other docker" {
+    let ours = r"C:\Users\a\AppData\Local\Blooder\cli"
+    assert only_ours("", ours)
+    assert only_ours("C:\\Local\\Blooder\\cli\\docker.exe\r\n", r"C:\Local/Blooder/cli")
+    assert only_ours("c:\\users\\a\\AppData\\Local\\Blooder\\cli\\docker.exe\r\n", ours)
+    assert !only_ours("C:\\Program Files\\Docker\\docker.exe\r\nC:\\Users\\a\\AppData\\Local\\Blooder\\cli\\docker.exe\r\n", ours)
+}
+
+test "the tar that comes with Windows wins over the one from Git" {
+    assert from_windows("C:\\Program Files\\Git\\usr\\bin\\tar.exe\r\nC:\\Windows\\System32\\tar.exe\r\n", "tar.exe") == r"C:\Windows\System32\tar.exe"
+    assert from_windows("", "tar.exe") == "tar.exe"
+}
+
+test "lending compose to docker never replaces the one already there" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let p = Places { shipped: "", home: "/h", plugins: "/p" }
+        std.sys.Fs.make_dir_all("/h/cli")?
+        std.sys.write_text(std.path.join("/h/cli", COMPOSE_FILE), "nosso")?
+        lend(p, COMPOSE_FILE)?
+        assert std.sys.Fs.read_text(std.path.join("/p", COMPOSE_FILE))? == "nosso"
+        std.sys.write_text(std.path.join("/p", COMPOSE_FILE), "de outra pessoa")?
+        lend(p, COMPOSE_FILE)?
+        assert std.sys.Fs.read_text(std.path.join("/p", COMPOSE_FILE))? == "de outra pessoa"
     }
 }
 

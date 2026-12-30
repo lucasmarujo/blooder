@@ -1,0 +1,40 @@
+namespace docker_api
+
+priv fn opened(header: str) -> str { std.text.from_utf8_lossy((std.enc.base64_decode_vec(std.bytes.of_str(header).view_of(), .Url) ?? []).view_of()) }
+
+test "each image asks the login of its own registry" {
+    assert registry_of("nginx") == HUB_KEY && registry_of("maria/web:1") == HUB_KEY && registry_of("docker.io/maria/web") == HUB_KEY
+    assert registry_of("ghcr.io/maria/web:1") == "ghcr.io" && registry_of("localhost:5000/web") == "localhost:5000" && registry_of("localhost/web") == "localhost"
+}
+
+test "a registry's own helper wins over the general one" {
+    let w = std.json.decode<LoginWire>(r#"{"credsStore":"wincred","credHelpers":{"ghcr.io":"gh"}}"#)?
+    assert helper_of(w, "ghcr.io") == "gh" && helper_of(w, HUB_KEY) == "wincred"
+}
+
+test "a password and a token travel in different fields" {
+    let password = opened(header_of("ghcr.io", "maria", "senha"))
+    assert password.contains("\"username\":\"maria\"") && password.contains("\"password\":\"senha\"")
+    let token = opened(header_of("ghcr.io", TOKEN_USER, "abc"))
+    assert token.contains("\"identitytoken\":\"abc\"") && !token.contains("<token>")
+    assert header_of("ghcr.io", "", "") == ""
+}
+
+test "a login written in the file is used, and only for its registry" {
+    provide { std.sys.Host } {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/d")?
+            std.sys.write_text("/d/config.json", r#"{"auths":{"ghcr.io":{"auth":"bWFyaWE6czplOmE="}}}"#)?
+            assert opened(login_for("/d", "", "ghcr.io/a/b")).contains("\"password\":\"s:e:a\"")
+            assert login_for("/d", "", "nginx") == ""
+            assert login_for("/vazio", "", "ghcr.io/a/b") == ""
+            std.sys.write_text("/d/config.json", r#"{"credsStore":"blooder-nao-existe"}"#)?
+            assert login_for("/d", "", "ghcr.io/a/b") == ""
+        }
+    }
+}
+
+test "the login goes in the header only when there is one" {
+    assert pull_head("a", "").contains("fromImage=a%3Alatest") && !pull_head("a", "").contains("X-Registry-Auth")
+    assert pull_head("a", "xyz").contains("\r\nX-Registry-Auth: xyz\r\n")
+}

@@ -1,0 +1,99 @@
+namespace docker_api
+
+const HUB_KEY: str = "https://index.docker.io/v1/"
+const TOKEN_USER: str = "<token>"
+const HELPER_PREFIX: str = "docker-credential-"
+const HELPER_NS: u64 = 15_000_000_000u64
+const MAX_ANSWER: u64 = 65536u64
+
+@derive(std.Json) struct AuthWire {
+    @std.Json(default: true) auth: str
+    @std.Json(default: true) identitytoken: str
+}
+
+@derive(std.Json) struct LoginWire {
+    @std.Json(default: true) credsStore: str
+    @std.Json(default: true) credHelpers: Option<Map<str, str>>
+    @std.Json(default: true) auths: Option<Map<str, AuthWire>>
+}
+
+@derive(std.Json) struct SecretWire {
+    @std.Json(default: true) Username: str
+    @std.Json(default: true) Secret: str
+}
+
+@derive(std.Json) struct RegistryAuthWire { username: str, password: str, identitytoken: str, serveraddress: str }
+
+fn registry_of(image: str) -> str {
+    let parts = std.text.split(image, "/")
+    if parts.len() < 2u64 { return HUB_KEY }
+    let host = parts[0].clone()
+    if host == "docker.io" || host == "index.docker.io" { return HUB_KEY }
+    if host.contains(".") || host.contains(":") || host == "localhost" { host } else { HUB_KEY }
+}
+
+fn helper_of(w: LoginWire, registry: str) -> str {
+    if w.credHelpers is .Some(map) && map.lookup(registry) is .Some(name) { return name }
+    w.credsStore.clone()
+}
+
+fn header_of(registry: str, user: str, secret: str) -> str {
+    if user == "" || secret == "" { return "" }
+    let token = user == TOKEN_USER
+    let wire = RegistryAuthWire {
+        username: if token { "" } else { user.clone() }
+        password: if token { "" } else { secret.clone() }
+        identitytoken: if token { secret.clone() } else { "" }
+        serveraddress: registry.clone()
+    }
+    std.enc.base64_str(std.bytes.of_str(std.json.encode(wire)).view_of(), .Url)
+}
+
+fn written_login(w: LoginWire, registry: str) -> str {
+    let found: Option<AuthWire> = match w.auths {
+        .Some(map) => map.lookup(registry)
+        .None => .None
+    }
+    match found {
+        .None => ""
+        .Some(a) => {
+            let plain = std.text.from_utf8_lossy((std.enc.base64_decode_vec(std.bytes.of_str(a.auth).view_of(), .Standard) ?? []).view_of())
+            let cut = plain.find(":") ?? 0u64
+            if cut == 0u64 { return "" }
+            if a.identitytoken != "" { return header_of(registry, TOKEN_USER, a.identitytoken) }
+            header_of(registry, plain[0u64..cut].clone(), plain[cut + 1u64..plain.len()].clone())
+        }
+    }
+}
+
+priv fn helper_program(folder: str, name: str) -> str needs { std.sys.Fs } {
+    let file = if std.os.target() is .Windows { "$HELPER_PREFIX$name.exe" } else { "$HELPER_PREFIX$name" }
+    let own = std.path.join(folder, file)
+    if folder != "" && (std.sys.Fs.exists(own) ?? false) { own } else { file }
+}
+
+priv fn ask_helper(program: str, registry: str) -> SecretWire needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad } {
+    let cmd = std.sys.command(program)
+    cmd.args = ["get"]
+    cmd.timeout_ns = HELPER_NS
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: false })?
+    let sent = try child.write_all(std.bytes.of_str(registry).view_of())
+    let output = child.close()?
+    sent?
+    std.json.decode<SecretWire>(output.stdout)?
+}
+
+pub fn login_for(folder: str, helpers: str, image: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let wire = match try std.json.decode<LoginWire>(read_or_empty(std.path.join(folder, "config.json"))) {
+        .Ok(found) => found
+        .Err(_) => return ""
+    }
+    let registry = registry_of(image)
+    let helper = helper_of(wire, registry)
+    if helper == "" { return written_login(wire, registry) }
+    let answer: Option<SecretWire> = try ask_helper(helper_program(helpers, helper), registry)
+    match answer {
+        .Some(s) => header_of(registry, s.Username, s.Secret)
+        .None => written_login(wire, registry)
+    }
+}

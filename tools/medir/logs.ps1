@@ -7,7 +7,7 @@ Start-Sleep 3
 [Janela]::Clicar($a.Janela, 400, 94); Start-Sleep -Milliseconds 300
 foreach ($c in 'blooder-chuva'.ToCharArray()) { $null = [Janela]::Digitar($a.Janela, $c) }
 Start-Sleep 1
-[Janela]::Clicar($a.Janela, 400, 227); Start-Sleep 1
+[Janela]::Clicar($a.Janela, 400, 243); Start-Sleep 1
 [Janela]::Clicar($a.Janela, 908, 144); Start-Sleep 3
 $antes = $a.Processo.TotalProcessorTime.TotalMilliseconds; $respostas = @(); $memorias = @()
 $fim = (Get-Date).AddSeconds($segundos)

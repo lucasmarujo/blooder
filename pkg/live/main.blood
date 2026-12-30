@@ -13,7 +13,7 @@ const NAP_MS: i64 = 50i64
 priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
 
 priv fn pull(at: transport.Endpoint, image: str, quit: std.sync.Atomic<u32>) -> docker_api.Pull needs { docker_api.Io } fails { docker_api.ApiError } {
-    let s = docker_api.open_pull(at, image, quit)?
+    let s = docker_api.open_pull(at, image, "", quit)?
     defer s.close()
     let p = docker_api.Pull.new()
     let buf = std.bytes.Bytes.new()

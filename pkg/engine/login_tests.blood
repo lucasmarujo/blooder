@@ -1,0 +1,26 @@
+namespace engine
+
+test "only the lost store is replaced, and everything else stays" {
+    let before = "{\n\t\"auths\": {\"ghcr.io\": {}},\n\t\"credsStore\" : \"desktop\",\n\t\"currentContext\": \"desktop\"\n}"
+    assert with_own_store(before) == .Some("{\n\t\"auths\": {\"ghcr.io\": {}},\n\t\"credsStore\" : \"wincred\",\n\t\"currentContext\": \"desktop\"\n}")
+}
+
+test "other stores and broken files are left alone" {
+    assert with_own_store(r#"{"credsStore":"pass"}"#) is .None
+    assert with_own_store(r#"{"currentContext":"desktop"}"#) is .None
+    assert with_own_store(r#"{"credsStore":"desktop""#) is .None
+    assert with_own_store("") is .None
+    assert with_own_store(r#"{"HttpHeaders":{"credsStore":"x"},"credsStore":"desktop"}"#) is .None
+}
+
+test "the login file is fixed in place" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        let p = Places { shipped: "", home: "/h", plugins: std.path.join("/d", "cli-plugins") }
+        std.sys.write_text(p.login_file(), r#"{"credsStore":"desktop"}"#)?
+        switch_store(p)?
+        assert std.sys.Fs.read_text(p.login_file())? == r#"{"credsStore":"wincred"}"#
+        assert !std.sys.Fs.exists("${p.login_file()}.blooder")?
+        switch_store(p)?
+    }
+}

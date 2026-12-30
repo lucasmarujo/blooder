@@ -4,9 +4,9 @@ O Blooder é grátis para instalar e usar. Não pode copiar, redistribuir, modif
 
 ## Windows 10 ou 11 (64 bits)
 
-1. Baixe `Blooder-0.1.0-windows-x64.exe` e abra.
+1. Baixe `Blooder-0.2.0-windows-x64.exe` e abra.
 2. Se aparecer o aviso azul do Windows, veja [O aviso do Windows](#o-aviso-do-windows).
-3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB, e mais 151 MB se o computador não tiver o comando `docker`.
+3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB do motor e até 154 MB dos comandos do Blooder (`docker` e Compose).
 4. Abra um terminal novo e rode:
 
 ```sh
@@ -14,7 +14,13 @@ docker context use blooder
 docker run hello-world
 ```
 
-Já usa o Docker Desktop? Não precisa trocar nada. O Blooder mostra os containers dele, e os dois motores vivem separados.
+Para ligar um projeto Compose no motor do Blooder:
+
+```sh
+blooder up caminho/do/compose.yaml
+```
+
+Já usa o Docker Desktop? Não precisa trocar nada. O Blooder mostra os containers dele, e os dois motores vivem separados. Para mudar de vez, veja [Sair do Docker Desktop](#sair-do-docker-desktop).
 
 **Falta o WSL?** Abra o PowerShell como administrador, rode `wsl --install --no-distribution` e reinicie o computador.
 
@@ -31,6 +37,8 @@ Computadores de empresa podem bloquear programas sem assinatura. Nesse caso, fal
 ## Linux (x86-64)
 
 O Blooder usa o Docker que já está no computador. Se faltar, ele mostra o comando para instalar.
+
+A 0.2.0 ainda não foi testada no Linux. Por enquanto, use os arquivos da [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0).
 
 Debian 12, Ubuntu 22.04 ou mais novos:
 
@@ -55,14 +63,14 @@ Ainda não existe versão para macOS, e não há data. O que falta está na [fas
 
 O resultado precisa ser igual ao desta tabela, que também vem em `SHA256SUMS-windows.txt` e `SHA256SUMS-linux.txt`. Maiúsculas e minúsculas não fazem diferença.
 
-| Arquivo da 0.1.0 | SHA-256 |
+| Arquivo | SHA-256 |
 |---|---|
-| `Blooder-0.1.0-windows-x64.exe` | `6381be5a895e41dd0d2f6657d6cd6cbcda984e4ee5e0ab6a47454832dda020fb` |
+| `Blooder-0.2.0-windows-x64.exe` | `a9d302e93584a29f2d1379cee435338f79ab2012aa7ef17f4362d1ab031fdd04` |
 | `blooder_0.1.0_amd64.deb` | `63199215dea8fe1bb527ac01eeb811034b47c4d2450dd3a6711ade7a479df78a` |
 | `blooder-0.1.0-linux-x86_64.tar.gz` | `1e72a89b07966f62b10a6afc85eecf303e8ae584c93f2b03bb62c83885fefce1` |
 
 ```powershell
-Get-FileHash .\Blooder-0.1.0-windows-x64.exe
+Get-FileHash .\Blooder-0.2.0-windows-x64.exe
 ```
 
 ```sh
@@ -73,12 +81,43 @@ sha256sum -c SHA256SUMS-linux.txt
 
 | Comando | O que faz |
 |---|---|
-| `blooder status` | Diz se o Docker está ligado |
+| `blooder up [arquivo ou pasta]` | Liga um projeto Compose. No Windows, usa sempre o motor do Blooder e instala se precisar |
+| `blooder down [arquivo ou pasta]` | Derruba o projeto e guarda os volumes |
+| `blooder status` | Diz qual motor está ligado |
 | `blooder disk` | Mostra o espaço usado |
 | `blooder start` | Instala, se precisar, e liga o motor (Windows) |
+| `blooder import [volumes, images ou um nome]` | Copia do Docker Desktop. Sem nada depois, só mostra a lista (Windows) |
 | `blooder stop` | Desliga o motor (Windows) |
 | `blooder doctor` | Procura problemas e diz como resolver |
 | `blooder remove` | Apaga o motor e tudo que está nele, depois de confirmar (Windows) |
+
+## Sair do Docker Desktop
+
+Com o Docker Desktop aberto e os containers dele parados:
+
+```sh
+blooder import
+blooder import volumes
+blooder import images
+```
+
+O primeiro só mostra a lista. Também dá para copiar um por vez: `blooder import NOME`.
+
+- Os originais não são mudados nem apagados.
+- O que já existe no Blooder com o mesmo nome é pulado, nunca trocado.
+- Volume em uso não é copiado, porque a cópia de um banco ligado pode sair quebrada. Pare o container antes.
+- Volumes sem nome ficam de fora de `volumes`. Copie pelo nome comprido que aparece na lista.
+- Containers e redes não são copiados. Crie de novo com `blooder up`.
+- Se a cópia for interrompida, rode o mesmo comando de novo. A parte que ficou pela metade é apagada.
+
+Confira seus projetos no Blooder. Só depois desinstale o Docker Desktop e rode:
+
+```sh
+blooder start
+docker context use blooder
+```
+
+O `blooder start` também conserta o login: o Docker Desktop deixa o `docker` procurando um guarda-senhas que não existe mais. As senhas continuam no Windows, e não é preciso entrar de novo.
 
 ## Um container falando com o Windows
 

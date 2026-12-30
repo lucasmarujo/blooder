@@ -205,6 +205,8 @@ Resultados em [`fase-0.md`](fase-0.md).
 - [x] Portas, DNS e acesso ao Windows por `host.docker.internal`, com prova em `tools/motor.sh`.
 - [ ] Suspender o computador e trocar de rede com o motor ligado.
 - [x] `blooder doctor`.
+- [x] Windows: login sem o Docker Desktop, imagem privada pelo app e `blooder import`.
+- [ ] Linux: testar o login de imagem privada pelo app. O código é o mesmo, mas só foi provado no Windows.
 
 **Pronto quando:** `docker run`, `docker build` e `docker compose up` funcionam no Windows e no Linux sem o Docker Desktop.
 

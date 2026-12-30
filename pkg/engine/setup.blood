@@ -18,6 +18,9 @@ const BUILDX_FILE: str = "docker-buildx.exe"
 const BUILDX_URL: str = "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.windows-amd64.exe"
 const BUILDX_SUM: str = "4a665d2c71f6f87a42313cb8847b8e834e2dfb1626a1b57fcdbaacf41a6c8387"
 const DOCKER: str = "docker.exe"
+const SYSTEM_DOCKER: str = "docker"
+const TAR: str = "tar.exe"
+const SYSTEM_FOLDER: str = r"\system32\"
 const SHIPPED: [str; 3] = ["blooder-agent", "boot.sh", "setup.sh"]
 const BOOT: str = "/usr/local/bin/blooder-boot"
 const NANOS_PER_S: u64 = 1_000_000_000u64
@@ -44,7 +47,7 @@ pub fn Step.text(s: Step) -> str {
         .GetEngine => "Baixando o motor (79 MB)"
         .MakeLinux => "Criando o Linux do Blooder"
         .Install => "Instalando o motor"
-        .GetCommands => "Procurando o comando docker (se faltar, baixa 151 MB)"
+        .GetCommands => "Preparando os comandos do Blooder (na primeira vez baixa até 154 MB)"
         .Context => "Avisando o comando docker"
     }
 }
@@ -53,14 +56,40 @@ fn Places.cache(p: Places) -> str { std.path.join(p.home, "cache") }
 
 fn Places.disk(p: Places) -> str { std.path.join(p.home, "engine") }
 
-fn Places.commands(p: Places) -> str { std.path.join(p.home, "cli") }
+pub fn commands_folder(home: str) -> str { if home == "" { "" } else { std.path.join(home, "cli") } }
+
+fn Places.commands(p: Places) -> str { commands_folder(p.home) }
 
 pub fn docker_program(home: str) -> str needs { std.sys.Fs } {
     let own = std.path.join(std.path.join(home, "cli"), DOCKER)
-    if std.sys.Fs.exists(own) ?? false { own } else { DOCKER.clone() }
+    if std.sys.Fs.exists(own) ?? false { own } else if std.os.target() is .Windows { DOCKER.clone() } else { SYSTEM_DOCKER.clone() }
 }
 
-pub fn has_docker(home: str) -> bool needs { std.sys.Fs, std.sys.Process } { (try run(docker_program(home), ["--version"], QUICK_S)) is .Ok(_) }
+pub fn own_compose(home: str) -> Option<str> needs { std.sys.Fs } {
+    let own = std.path.join(std.path.join(home, "cli"), COMPOSE_FILE)
+    if std.sys.Fs.exists(own) ?? false { .Some(own) } else { .None }
+}
+
+priv fn finds_plugin(home: str, name: str) -> bool needs { std.sys.Fs, std.sys.Process } { (try run(docker_program(home), [name.clone(), "version"], QUICK_S)) is .Ok(_) }
+
+pub fn has_commands(p: Places) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let own = std.path.join(p.commands(), DOCKER)
+    (std.sys.Fs.exists(own) ?? false) && (std.sys.Fs.exists(std.path.join(p.commands(), WINCRED_FILE)) ?? false) && own_compose(p.home) is .Some(_) && finds_plugin(p.home, "compose") && finds_plugin(p.home, "buildx")
+}
+
+fn only_ours(found: str, commands: str) -> bool {
+    let folder = commands.lower().replace("/", "\\")
+    for line in std.text.split(found, "\n") {
+        let path = line.trim().lower().replace("/", "\\")
+        if path != "" && !path.starts_with(folder) { return false }
+    }
+    true
+}
+
+priv fn alone_here(p: Places) -> bool needs { std.sys.Process } {
+    let found = try run("where.exe", ["$$PATH:$DOCKER"], QUICK_S)
+    if found is .Ok(paths) { only_ours(paths, p.commands()) } else { true }
+}
 
 pub fn endpoint() -> str { "npipe:////./pipe/blooder_engine" }
 
@@ -159,15 +188,31 @@ priv fn bring(p: Places, name: str, url: str, sum: str, folder: str) needs { std
     if (try std.sys.Fs.rename(std.path.join(p.cache(), name), to)) is .Err(_) { fail Trouble { message: "Não consegui guardar $to." } }
 }
 
+fn from_windows(found: str, name: str) -> str {
+    for line in std.text.split(found, "\n") { if line.lower().contains(SYSTEM_FOLDER) { return line.trim() } }
+    name.clone()
+}
+
+fn lend(p: Places, name: str) needs { std.sys.Fs } fails { Trouble } {
+    let to = std.path.join(p.plugins, name)
+    if std.sys.Fs.exists(to) ?? false { return }
+    if (try std.sys.Fs.make_dir_all(p.plugins)) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.plugins}." } }
+    if (try std.sys.Fs.copy_file_with(std.path.join(p.commands(), name), to, std.sys.CopyOptions {})) is .Err(_) { fail Trouble { message: "Não consegui guardar $to." } }
+}
+
 priv fn get_commands(p: Places) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
-    if has_docker(p.home) { return }
-    fetch(p, COMMAND_FILE, COMMAND_URL, COMMAND_SUM)?
-    if (try std.sys.Fs.make_dir_all(p.commands())) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.commands()}." } }
-    let zip = std.path.join(p.cache(), COMMAND_FILE)
-    let _ = run("tar.exe", ["-xf", zip.clone(), "-C", p.commands(), "--strip-components", "1", "docker/$DOCKER"], SLOW_S)?
-    let _: Option<()> = try std.sys.Fs.remove(zip)
-    bring(p, COMPOSE_FILE, COMPOSE_URL, COMPOSE_SUM, p.plugins)?
-    bring(p, BUILDX_FILE, BUILDX_URL, BUILDX_SUM, p.plugins)?
+    if !(std.sys.Fs.exists(std.path.join(p.commands(), DOCKER)) ?? false) {
+        fetch(p, COMMAND_FILE, COMMAND_URL, COMMAND_SUM)?
+        if (try std.sys.Fs.make_dir_all(p.commands())) is .Err(_) { fail Trouble { message: "Não consegui criar a pasta ${p.commands()}." } }
+        let zip = std.path.join(p.cache(), COMMAND_FILE)
+        let tar = from_windows(run("where.exe", ["$$PATH:$TAR"], QUICK_S)?, TAR)
+        let _ = run(tar, ["-xf", zip.clone(), "-C", p.commands(), "--strip-components", "1", "docker/$DOCKER"], SLOW_S)?
+        let _: Option<()> = try std.sys.Fs.remove(zip)
+    }
+    bring(p, WINCRED_FILE, WINCRED_URL, WINCRED_SUM, p.commands())?
+    bring(p, COMPOSE_FILE, COMPOSE_URL, COMPOSE_SUM, p.commands())?
+    if !finds_plugin(p.home, "compose") { lend(p, COMPOSE_FILE)? }
+    if !finds_plugin(p.home, "buildx") { bring(p, BUILDX_FILE, BUILDX_URL, BUILDX_SUM, p.plugins)? }
 }
 
 priv fn drop_commands(p: Places) needs { std.sys.Fs } {
@@ -200,7 +245,7 @@ pub fn Step.run(s: Step, p: Places) needs { std.sys.Fs, std.sys.Process } fails 
             let docker = docker_program(p.home)
             if (try run(docker, ["context", "inspect", DISTRO], QUICK_S)) is .Ok(_) { return }
             let _: Option<str> = try run(docker, ["context", "create", DISTRO, "--description", "Blooder", "--docker", "host=${endpoint()}"], QUICK_S)
-            if docker != DOCKER { let _: Option<str> = try run(docker, ["context", "use", DISTRO], QUICK_S) }
+            if alone_here(p) { let _: Option<str> = try run(docker, ["context", "use", DISTRO], QUICK_S) }
         }
     }
 }

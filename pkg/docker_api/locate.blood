@@ -35,7 +35,7 @@ fn context_host(json: str) -> str {
     if wire is .Ok(c) && c.Endpoints is .Some(e) && e.docker is .Some(d) { d.Host.clone() } else { "" }
 }
 
-priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.read_text(path) ?? ""
 }
 

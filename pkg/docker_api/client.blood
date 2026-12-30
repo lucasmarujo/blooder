@@ -41,13 +41,10 @@ fn refused(code: u16, body: [u8]) -> ApiError {
     .Refused { code, message }
 }
 
-fn exchange(at: transport.Endpoint, method: str, path: str, body: str, limit_ms: u64, quit: std.sync.Atomic<u32>) -> http.Reply needs { Io } fails { ApiError } {
-    let conn = try { transport.Conn.open(at)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
-    defer conn.close()
+fn reply_of(mut conn: transport.Conn, limit_ms: u64, quit: std.sync.Atomic<u32>) -> http.Reply needs { Io } fails { ApiError } {
     let rx = std.bytes.Bytes.new()
     let deadline = std.sys.Clock.now() + limit_ms * NANOS_PER_MS
     try {
-        conn.write_all(request(method, path, body, true), WRITE_MS)?
         loop {
             match conn.read_within(mut rx, SLICE_MS)? {
                 .Data(_) => if rx.len() > MAX_REPLY { fail ApiError.BadReply }
@@ -64,6 +61,13 @@ fn exchange(at: transport.Endpoint, method: str, path: str, body: str, limit_ms:
         _ => ?
     }
     try { http.parse_reply(rx.view_of(), false)? } catch { http.BadReply { .. } | http.BodyTooLarge { .. } => fail ApiError.BadReply }
+}
+
+fn exchange(at: transport.Endpoint, method: str, path: str, body: str, limit_ms: u64, quit: std.sync.Atomic<u32>) -> http.Reply needs { Io } fails { ApiError } {
+    let conn = try { transport.Conn.open(at)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
+    defer conn.close()
+    try { conn.write_all(request(method, path, body, true), WRITE_MS)? } catch { std.sys.IoError { kind, .. } => fail offline(kind) }
+    reply_of(mut conn, limit_ms, quit)?
 }
 
 fn get_text(at: transport.Endpoint, path: str, limit_ms: u64, quit: std.sync.Atomic<u32>) -> str needs { Io } fails { ApiError } {
