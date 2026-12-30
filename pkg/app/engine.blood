@@ -33,7 +33,7 @@ pub enum Order {
     Prune(docker_api.Prune)
     Compose { project: docker_api.Compose, action: docker_api.ComposeAction }
     Save(Prefs)
-    Engine(bool)
+    Engine(Motor)
     Power(bool)
     Limits(engine.Config)
     Autostart(bool)
@@ -55,14 +55,14 @@ struct Hub {
     host: std.sync.Atomic<u64>
     quit: std.sync.Atomic<u32>
     refresh: std.sync.Atomic<u32>
-    own: std.sync.Atomic<u32>
+    motor: std.sync.Mutex<Motor>
     busy: std.sync.Atomic<u32>
     lang: std.sync.Mutex<words.Lang>
     prefs: str
     tools: Tools
 }
 
-fn Hub.new(move prefs: str, move tools: Tools, own: bool) -> Hub {
+fn Hub.new(move prefs: str, move tools: Tools) -> Hub {
     Hub {
         inbox: std.sync.Channel.new<Msg>(INBOX)
         orders: std.sync.Channel.new<Order>(ORDERS)
@@ -73,7 +73,7 @@ fn Hub.new(move prefs: str, move tools: Tools, own: bool) -> Hub {
         host: std.sync.Atomic.new<u64>(0u64)
         quit: std.sync.Atomic.new<u32>(0u32)
         refresh: std.sync.Atomic.new<u32>(0u32)
-        own: std.sync.Atomic.new<u32>(if own { 1u32 } else { 0u32 })
+        motor: std.sync.Mutex.new<Motor>(Motor.Docker)
         busy: std.sync.Atomic.new<u32>(0u32)
         lang: std.sync.Mutex.new<words.Lang>(words.Lang.En)
         prefs: move prefs
@@ -91,7 +91,7 @@ fn Hub.stop(h: Hub) {
 }
 
 fn Hub.release(move h: Hub) {
-    let Hub { inbox, orders, slow, logs, shell, watched, host: _, quit: _, refresh: _, own: _, busy: _, lang, prefs: _, tools: _ } = move h
+    let Hub { inbox, orders, slow, logs, shell, watched, host: _, quit: _, refresh: _, motor, busy: _, lang, prefs: _, tools: _ } = move h
     inbox.release()
     orders.release()
     slow.release()
@@ -99,6 +99,7 @@ fn Hub.release(move h: Hub) {
     let _ = shell.into_inner()
     let _ = watched.into_inner()
     let _ = lang.into_inner()
+    let _ = motor.into_inner()
 }
 
 fn Hub.tell(h: Hub, move msg: Msg) needs { WakeSys } {
@@ -109,11 +110,14 @@ fn Hub.tell(h: Hub, move msg: Msg) needs { WakeSys } {
 
 fn Hub.lang(h: Hub) -> words.Lang { h.lang.with(|mut l| l) }
 
-fn Hub.uses_own(h: Hub) -> bool { h.own.load(.Acquire) != 0u32 }
+fn Hub.motor(h: Hub) -> Motor { h.motor.with(|mut m| m) }
+
+fn Hub.brand(h: Hub) -> docker_api.Brand { h.motor().brand() }
 
 priv fn Hub.locate(h: Hub, look: docker_api.Lookup) -> transport.Endpoint needs { std.sys.Fs } fails { docker_api.ApiError } {
-    if h.uses_own() { return .Pipe { path: engine.PIPE } }
-    docker_api.locate(look)?
+    let motor = h.motor()
+    if motor is .Blooder { return .Pipe { path: engine.PIPE } }
+    docker_api.locate(look.choosing(motor.brand()))?
 }
 
 fn Hub.nap(h: Hub, ms: u64) needs { std.sys.Clock } {
@@ -136,12 +140,13 @@ priv fn follow(h: Hub, at: transport.Endpoint, mut retry_ms: u64) needs { docker
     let events = docker_api.open_events(at, h.quit)?
     defer events.close()
     let dirty = false
-    let own = h.uses_own()
+    let motor = h.motor()
     let heard = std.bytes.Bytes.new()
+    if (try docker_api.version(at, h.quit)) is .Ok(v) { h.tell(.Met(v.brand)) }
     h.tell(.Loaded(docker_api.list(at, h.quit)?))
     retry_ms = FIRST_RETRY_MS
     let listed = std.sys.Clock.now()
-    while !h.stopping() && h.uses_own() == own {
+    while !h.stopping() && h.motor() == motor {
         heard.clear()
         let tick = events.next(mut heard, SLICE_MS.to_i64())?
         if tick is .Ended { return }
@@ -161,16 +166,17 @@ priv fn connect(h: Hub, look: docker_api.Lookup, mut retry_ms: u64) needs { dock
 fn run_link(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, WakeSys } {
     let retry_ms = FIRST_RETRY_MS
     while !h.stopping() {
+        let motor = h.motor()
         let (reason, help): (words.Text, Option<docker_api.Help>) = match try connect(h, look, mut retry_ms) {
-            .Ok(_) => (.ConnectionLost, .None)
-            .Err(e) => (e.text(), docker_api.help(e))
+            .Ok(_) => (.ConnectionLost(motor.brand().title()), .None)
+            .Err(e) => (e.text(motor.brand()), if motor is .Blooder { .None } else { docker_api.help(e, look.choosing(motor.brand())) })
         }
         if h.stopping() { return }
         h.tell(.Lost(reason))
         h.tell(.Advice(move help))
-        let own = h.uses_own()
-        h.nap(retry_ms)
-        retry_ms = if own == h.uses_own() { next_retry(retry_ms) } else { FIRST_RETRY_MS }
+        if motor is .Docker { h.tell(.PodmanNear(docker_api.has_podman(look, h.quit))) }
+        if motor == h.motor() { h.nap(retry_ms) }
+        retry_ms = if motor == h.motor() { next_retry(retry_ms) } else { FIRST_RETRY_MS }
     }
 }
 
@@ -218,8 +224,8 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
         return
     }
     match order {
-        .Engine(own) => {
-            h.own.store(if own { 1u32 } else { 0u32 }, .Release)
+        .Engine(motor) => {
+            h.motor.with(|mut m| { m = motor })
             h.refresh.store(1u32, .Release)
             return
         }
@@ -257,11 +263,11 @@ priv fn obey(h: Hub, look: docker_api.Lookup, order: Order) needs { docker_api.I
             h.tell(.Loaded(docker_api.list(at, h.quit)?))
             h.tell(.Ran(id))
         }
-        .Pull(image) => pull(h, at, image, docker_api.login_for(look.folder, engine.commands_folder(h.tools.home), image))?
+        .Pull(image) => pull(h, at, image, docker_api.login_for(look.choosing(h.brand()), engine.commands_folder(h.tools.home), image))?
         .Disk => h.tell(.Disked(.Some(docker_api.disk(at, h.quit)?)))
         .Prune(what) => h.tell(.Freed(docker_api.prune(at, what, h.quit)?))
         .Compose { project, action } => {
-            docker_api.compose(project, action, docker_api.ComposeTool.pick(engine.own_compose(h.tools.home), engine.docker_program(h.tools.home)), if h.uses_own() { engine.endpoint() } else { "" })?
+            docker_api.compose(project, action, docker_api.ComposeTool.pick(engine.own_compose(h.tools.home), engine.docker_program(h.tools.home)), match h.motor() { .Blooder => engine.endpoint(), .Podman => at.host(), .Docker => "" })?
             h.refresh.store(1u32, .Release)
             h.tell(.Composed { name: project.name.clone(), error: .Nothing })
         }
@@ -283,12 +289,12 @@ fn run_orders(h: Hub, look: docker_api.Lookup, slow: bool) needs { docker_api.Io
             match order {
                 .Act { id, .. } => {
                     h.refresh.store(1u32, .Release)
-                    h.tell(.Acted { id: id.clone(), error: e.text() })
+                    h.tell(.Acted { id: id.clone(), error: e.text(h.brand()) })
                 }
-                .Pull(_) => h.tell(.Pulled(e.text()))
-                .Compose { project, .. } => h.tell(.Composed { name: project.name.clone(), error: e.text() })
+                .Pull(_) => h.tell(.Pulled(e.text(h.brand())))
+                .Compose { project, .. } => h.tell(.Composed { name: project.name.clone(), error: e.text(h.brand()) })
                 .Detail(_) => ()
-                _ => h.tell(.Failed(e.text()))
+                _ => h.tell(.Failed(e.text(h.brand())))
             }
         }
     }
@@ -316,7 +322,7 @@ fn run_logs(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs, 
         let (id, round) = h.logs.with(|mut t| t.clone())
         if id == "" { h.rest(SLICE_MS); continue }
         if (try follow_logs(h, look, id, round)) is .Err(e) && e is .Refused { .. } {
-            h.tell(.Logged { id: id.clone(), round, lines: [docker_api.LogLine { error: true, text: e.text().say(h.lang()) }] })
+            h.tell(.Logged { id: id.clone(), round, lines: [docker_api.LogLine { error: true, text: e.text(h.brand()).say(h.lang()) }] })
         }
         while !h.stopping() && h.wants_logs(id, round) { h.rest(SLICE_MS) }
     }
@@ -365,7 +371,7 @@ fn run_shell(h: Hub, look: docker_api.Lookup) needs { docker_api.Io, std.sys.Fs,
         if id == "" { h.rest(SLICE_MS); continue }
         let error = match try follow_shell(h, look, id, round) {
             .Ok(_) => words.Text.Nothing
-            .Err(e) => e.text()
+            .Err(e) => e.text(h.brand())
         }
         h.tell(.ShellEnd { round, error })
         while !h.stopping() && h.shell_step(id, round) is .Some(_) { h.rest(SLICE_MS) }

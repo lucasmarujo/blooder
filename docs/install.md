@@ -6,7 +6,7 @@ Blooder is free to install and use. You may not copy, redistribute, modify or se
 
 ## Windows 10 or 11 (64-bit)
 
-1. Download `Blooder-0.3.0-windows-x64.exe` and open it.
+1. Download `Blooder-0.4.0-windows-x64.exe` and open it.
 2. If the blue Windows warning shows up, see [The Windows warning](#the-windows-warning).
 3. Open Blooder and go to **Settings**. Under **Engine**, choose **Blooder engine**. The first time, it downloads about 83 MB for the engine and up to 154 MB for the Blooder commands (`docker` and Compose).
 4. Open a new terminal and run:
@@ -40,7 +40,7 @@ Company computers may block unsigned programs. In that case, talk to whoever man
 
 Blooder uses the Docker already on your computer. If it is missing, Blooder shows the command to install it.
 
-Version 0.3.0 has not been tested on Linux yet. For now, use the files from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0), which is only in Portuguese.
+Version 0.4.0 has not been tested on Linux yet. For now, use the files from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0), which is only in Portuguese.
 
 Debian 12, Ubuntu 22.04 or newer:
 
@@ -57,6 +57,41 @@ tar xzf blooder-0.1.0-linux-x86_64.tar.gz
 
 The window needs Vulkan. On Debian and Ubuntu it comes in the `mesa-vulkan-drivers` package.
 
+## Podman
+
+Blooder also works with Podman. Open **Settings** and, under **Engine**, choose **Podman**. If Docker is missing and Podman is on, the first screen also shows a **Use Podman** button. Nothing changes if you use Docker or the Blooder engine.
+
+Blooder finds the address by itself:
+
+| System | Address |
+|---|---|
+| Windows | The pipe of your `podman machine` |
+| Linux, without root | `$XDG_RUNTIME_DIR/podman/podman.sock` |
+| Linux, with root | `/run/podman/podman.sock` |
+
+If you set `CONTAINER_HOST` to another local address, Blooder uses it. In the terminal, `DOCKER_HOST` and `DOCKER_CONTEXT` win over the choice in **Settings**.
+
+If Podman is off, turn it on:
+
+```sh
+podman machine start
+systemctl --user enable --now podman.socket
+```
+
+The first one is for Windows, the second one for Linux.
+
+**What was tested:** Podman 6.2.1. On Windows: containers, Compose, images, volumes, networks, logs, terminal, cleanup and login. On Linux, with and without root: the command line and the part that talks to Podman, but not the window. The Linux files we publish are still 0.1.0, which does not have Podman. Other Podman versions were not tested.
+
+**Limits:**
+
+- Compose needs Docker Compose on the computer. The Blooder engine brings it on Windows. On Windows, `blooder up` and `blooder down` in the terminal always use the Blooder engine. To use Podman, start the project from the app.
+- Pods do not show up as pods, only their containers.
+- There is no build cache to clean.
+- `blooder import` does not copy from Podman.
+- Podman must be on this computer.
+
+**"nftables error" when a container starts?** That comes from Podman, not from Blooder. We saw it with Podman 6.2.1 on WSL kernel 6.6.87.2, which seems to lack a piece Podman's network asks for. In our tests we got past it with `firewall_driver="none"` under `[network]` in the machine's `containers.conf`. That turns off Podman's network rules, so only use it on a test machine.
+
 ## macOS
 
 There is no macOS version yet, and no date. What is missing is in [phase 6 of the plan](planejamento.md#fase-6-macos-futura) (in Portuguese).
@@ -67,12 +102,12 @@ The result must match this table, which also comes in `SHA256SUMS-windows.txt` a
 
 | File | SHA-256 |
 |---|---|
-| `Blooder-0.3.0-windows-x64.exe` | `31bb226276c692edc81005494253947ccf824048da86802054701d6a5e1e9c88` |
+| `Blooder-0.4.0-windows-x64.exe` | `f427e06062331d908f66114c119f5b3359e15d91430bd4be983dda958380d09c` |
 | `blooder_0.1.0_amd64.deb` | `63199215dea8fe1bb527ac01eeb811034b47c4d2450dd3a6711ade7a479df78a` |
 | `blooder-0.1.0-linux-x86_64.tar.gz` | `1e72a89b07966f62b10a6afc85eecf303e8ae584c93f2b03bb62c83885fefce1` |
 
 ```powershell
-Get-FileHash .\Blooder-0.3.0-windows-x64.exe
+Get-FileHash .\Blooder-0.4.0-windows-x64.exe
 ```
 
 ```sh

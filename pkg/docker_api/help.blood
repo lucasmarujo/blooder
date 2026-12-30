@@ -1,5 +1,7 @@
 namespace docker_api
 
+const PODMANS: [str; 2] = ["/usr/bin/podman", "/usr/local/bin/podman"]
+const PODMAN_GUIDE: str = "https://podman.io/docs/installation"
 const DAEMONS: [str; 5] = ["/usr/bin/dockerd", "/usr/local/bin/dockerd", "/usr/sbin/dockerd", "/sbin/dockerd", "/snap/bin/docker"]
 const RELEASE: str = "/etc/os-release"
 const SYSTEMD: str = "/run/systemd/system"
@@ -28,6 +30,37 @@ fn install_command(release: str) -> str {
     GUIDE
 }
 
+fn podman_install(release: str) -> str {
+    let family = " ${field_of(release, "ID")} ${field_of(release, "ID_LIKE")} "
+    if family.contains(" debian ") || family.contains(" ubuntu ") { return "sudo apt install podman" }
+    if family.contains(" fedora ") { return "sudo dnf install podman" }
+    if family.contains(" arch ") { return "sudo pacman -S podman" }
+    if family.contains(" suse ") || family.contains(" opensuse ") { return "sudo zypper install podman" }
+    if family.contains(" alpine ") { return "sudo apk add podman" }
+    PODMAN_GUIDE
+}
+
+fn advise_podman(cause: Cause, m: Machine) -> Option<Help> {
+    if cause is .Remote { return .None }
+    if !m.installed { return .Some(Help { title: .PodmanMissing, detail: .DockerMissingFix, command: podman_install(m.release) }) }
+    .Some(Help {
+        title: .PodmanOff
+        detail: .DockerOffFix
+        command: if m.systemd { "systemctl --user enable --now podman.socket" } else { "podman system service --time=0" }
+    })
+}
+
+fn advise_machine(cause: Cause, machine: str) -> Option<Help> {
+    if cause is .Remote { return .None }
+    if machine == "" { return .Some(Help { title: .NoPodmanMachine, detail: .NoPodmanMachineFix, command: "podman machine init --now" }) }
+    .Some(Help { title: .PodmanOff, detail: .DockerOffFix, command: if machine == PODMAN_MACHINE { "podman machine start" } else { "podman machine start $machine" } })
+}
+
+priv fn any_exists(paths: [str]) -> bool needs { std.sys.Fs } {
+    for path in paths { if std.sys.Fs.exists(path) ?? false { return true } }
+    false
+}
+
 fn advise(cause: Cause, m: Machine) -> Option<Help> {
     if cause is .Remote { return .None }
     if cause is .Denied {
@@ -47,10 +80,11 @@ fn advise(cause: Cause, m: Machine) -> Option<Help> {
     })
 }
 
-pub fn help(e: ApiError) -> Option<Help> needs { std.sys.Fs } {
+pub fn help(e: ApiError, l: Lookup) -> Option<Help> needs { std.sys.Fs } {
+    let cause = if e is .Offline { cause } { cause } else { return .None }
+    if l.brand is .Podman && std.os.target() is .Windows { return advise_machine(cause, l.podman.machine()) }
     if !(std.os.target() is .Linux) { return .None }
-    let cause = if e is .Offline { cause, .. } { cause } else { return .None }
-    let installed = false
-    for path in DAEMONS { if std.sys.Fs.exists(path) ?? false { installed = true } }
-    advise(cause, Machine { release: std.sys.Fs.read_text(RELEASE) ?? "", installed, systemd: std.sys.Fs.exists(SYSTEMD) ?? false })
+    let podman = l.brand is .Podman
+    let m = Machine { release: std.sys.Fs.read_text(RELEASE) ?? "", installed: if podman { any_exists(PODMANS) } else { any_exists(DAEMONS) }, systemd: std.sys.Fs.exists(SYSTEMD) ?? false }
+    if podman { advise_podman(cause, m) } else { advise(cause, m) }
 }

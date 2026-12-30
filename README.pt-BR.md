@@ -23,11 +23,12 @@ Feito em [Blood](https://github.com/anomalyco/blood). Sem Electron, sem webview.
 - **Compose:** projetos agrupados na lista. `blooder up` liga e `blooder down` derruba.
 - **Imagens, volumes e redes:** mostra o que existe e quem usa cada um.
 - **Limpeza:** mostra quanto espaço dá para liberar, e você escolhe o que sai.
+- **Podman:** escolha em **Ajustes**, em **Motor**. Veja [como usar e os limites](docs/instalar.md#podman).
 - **Interface:** inglês e português, temas claro e escuro, teclado e leitor de tela.
 
 ## Começar no Windows 10 ou 11 (64 bits)
 
-1. Baixe `Blooder-0.3.0-windows-x64.exe` em [Releases](https://github.com/lucasmarujo/blooder/releases) e abra.
+1. Baixe `Blooder-0.4.0-windows-x64.exe` em [Releases](https://github.com/lucasmarujo/blooder/releases) e abra.
 2. No Blooder, abra **Ajustes**. Em **Motor**, escolha **Motor do Blooder**.
 3. Abra um terminal novo e rode:
 

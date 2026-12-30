@@ -26,8 +26,8 @@ fn project_at(path: str) -> docker_api.Compose needs { std.sys.Fs } fails { engi
     }
 }
 
-priv fn system_compose(action: docker_api.ComposeAction, path: str, l: words.Lang) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    try { if docker_api.compose_shown(project_at(path)?, action, docker_api.ComposeTool.pick(engine.own_compose(""), engine.docker_program("")), "")? { 0u8 } else { 1u8 } } catch {
+priv fn system_compose(action: docker_api.ComposeAction, path: str, look: docker_api.Lookup, l: words.Lang) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try { if docker_api.compose_shown(project_at(path)?, action, docker_api.ComposeTool.pick(engine.own_compose(""), engine.docker_program("")), compose_host(look)?)? { 0u8 } else { 1u8 } } catch {
         engine.Trouble { message } => {
             std.sys.Stdio.eprintln(message.say(l))
             1u8
@@ -36,12 +36,23 @@ priv fn system_compose(action: docker_api.ComposeAction, path: str, l: words.Lan
             std.sys.Stdio.eprintln(words.Text.CannotOpenDocker.say(l))
             1u8
         }
+        e => {
+            std.sys.Stdio.eprintln(e.text(look.brand).say(l))
+            1u8
+        }
     }
 }
 
 fn takes_word(command: str) -> bool { command == "remove" || command == "serve" || command == "import" || compose_action(command) is .Some(_) }
 
-fn engine_title(at: transport.Endpoint) -> words.Text { if at is .Pipe { path } && path == engine.PIPE { .BlooderEngineOn } else { .LocalDockerOn } }
+fn engine_title(at: transport.Endpoint, brand: docker_api.Brand) -> words.Text {
+    if at is .Pipe { path } && path == engine.PIPE { return .BlooderEngineOn }
+    if brand is .Podman { .PodmanOn } else { .LocalDockerOn }
+}
+
+fn with_choice(look: docker_api.Lookup, folder: str) -> docker_api.Lookup needs { std.sys.Fs } { if look.is_told() { look.clone() } else { look.choosing(docker_api.chosen_brand(folder)) } }
+
+priv fn compose_host(look: docker_api.Lookup) -> str needs { std.sys.Fs } fails { docker_api.ApiError } { if look.brand is .Podman { docker_api.locate(look)?.host() } else { "" } }
 
 fn status_text(title: words.Text, v: docker_api.Version, list: Vec<docker_api.Container>, l: words.Lang) -> str {
     let running = 0u64
@@ -64,24 +75,25 @@ priv fn answer(command: str, look: docker_api.Lookup, l: words.Lang) -> str need
     let quit = std.sync.Atomic.new<u32>(0u32)
     let at = docker_api.locate(look)?
     if command == "disk" { return disk_text(docker_api.disk(at, quit)?, l) }
-    status_text(engine_title(at), docker_api.version(at, quit)?, docker_api.list(at, quit)?, l)
+    let v = docker_api.version(at, quit)?
+    status_text(engine_title(at, v.brand), v, docker_api.list(at, quit)?, l)
 }
 
-fn trouble_text(e: docker_api.ApiError, help: Option<docker_api.Help>, l: words.Lang) -> str {
+fn trouble_text(e: docker_api.ApiError, brand: docker_api.Brand, help: Option<docker_api.Help>, l: words.Lang) -> str {
     match help {
         .Some(h) => "${h.title.say(l)}. ${h.detail.say(l)}\n\n  ${h.command}\n"
-        .None => e.text().say(l)
+        .None => e.text(brand).say(l)
     }
 }
 
 priv fn check(look: docker_api.Lookup, l: words.Lang) -> u8 needs { docker_api.Io, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     match try answer("status", look, l) {
         .Ok(text) => {
-            std.sys.Stdio.write_out("${words.Text.OnlyWindows.say(l)}\n$text")?
+            std.sys.Stdio.write_out("${words.Text.OnlyWindows(look.brand.title()).say(l)}\n$text")?
             0u8
         }
         .Err(e) => {
-            std.sys.Stdio.eprintln(trouble_text(e, docker_api.help(e), l))
+            std.sys.Stdio.eprintln(trouble_text(e, look.brand, docker_api.help(e, look), l))
             1u8
         }
     }
@@ -89,7 +101,9 @@ priv fn check(look: docker_api.Lookup, l: words.Lang) -> u8 needs { docker_api.I
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, transport.PipeSys, words.LangSys } {
-        let l = words.current(words.prefs_folder())
+        let folder = words.prefs_folder()
+        let l = words.current(folder)
+        let look = with_choice(docker_api.Lookup.from_env(), folder)
         let args = std.os.args()
         if args.len() == 0u64 || args.len() > 2u64 || (args.len() == 2u64 && !takes_word(args[0])) {
             std.sys.Stdio.write_out(words.Text.Usage.say(l))?
@@ -99,22 +113,22 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             if std.os.target() is .Windows {
                 provide { engine.HostSys } { return motor(args, l)? }
             } else if compose_action(args[0]) is .Some(action) {
-                return system_compose(action, if args.len() == 2u64 { args[1].clone() } else { "" }, l)
+                return system_compose(action, if args.len() == 2u64 { args[1].clone() } else { "" }, look, l)
             } else {
-                return check(docker_api.Lookup.from_env(), l)?
+                return check(look, l)?
             }
         }
         if args[0] != "status" && args[0] != "disk" {
             std.sys.Stdio.write_out(words.Text.Usage.say(l))?
             return 2u8
         }
-        match try answer(args[0], docker_api.Lookup.from_env(), l) {
+        match try answer(args[0], look, l) {
             .Ok(text) => {
                 std.sys.Stdio.write_out(text)?
                 0u8
             }
             .Err(e) => {
-                std.sys.Stdio.eprintln(trouble_text(e, docker_api.help(e), l))
+                std.sys.Stdio.eprintln(trouble_text(e, look.brand, docker_api.help(e, look), l))
                 1u8
             }
         }

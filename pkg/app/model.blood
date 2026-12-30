@@ -92,7 +92,9 @@ pub enum Msg {
     Rail { start: bool, to: f32, view_h: f32 }
     ToggleTheme
     Speak(words.Lang)
-    UseOwn(bool)
+    Use(Motor)
+    Met(docker_api.Brand)
+    PodmanNear(bool)
     Power(bool)
     Powered { on: bool, error: words.Text }
     Limit(engine.Config)
@@ -148,7 +150,9 @@ pub struct State {
     dark: bool = true
     lang: words.Lang = .En
     can_own: bool = false
-    own: bool = false
+    motor: Motor = Motor.Docker
+    brand: docker_api.Brand = docker_api.Brand.Docker
+    podman_near: bool = false
     power: Power = Power.Idle
     limits: engine.Config
     autostart: bool = false
@@ -464,6 +468,7 @@ priv fn State.finish(mut s: State, id: str, error: words.Text) {
 
 fn State.lose(mut s: State, move reason: words.Text) {
     s.link = .Offline { reason: move reason }
+    s.brand = s.motor.brand()
     s.pending.clear()
     s.outbox = [o.clone() for o in s.outbox if o.stands_alone()]
     s.history.clear()
@@ -514,7 +519,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Rail { start, to, view_h } => s.rail_to(start, to, view_h)
         .ToggleTheme => { s.dark = !s.dark; s.theme_shell(); s.outbox.push(.Save(s.prefs())) }
         .Speak(lang) => { s.speak(lang); s.outbox.push(.Save(s.prefs())) }
-        .UseOwn(own) => s.use_own(own)
+        .Use(motor) => s.use_motor(motor)
+        .Met(brand) => s.brand = brand
+        .PodmanNear(near) => s.podman_near = near
         .Power(on) => s.switch_power(on)
         .Powered { on, error } => {
             s.power = .Idle

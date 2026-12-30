@@ -1,5 +1,7 @@
 namespace docker_api
 
+priv fn at(folder: str) -> Lookup { Lookup { host: "", context: "", folder: folder.clone() } }
+
 priv fn opened(header: str) -> str { std.text.from_utf8_lossy((std.enc.base64_decode_vec(std.bytes.of_str(header).view_of(), .Url) ?? []).view_of()) }
 
 test "each image asks the login of its own registry" {
@@ -25,11 +27,11 @@ test "a login written in the file is used, and only for its registry" {
         provide { std.sys.Fs = std.sys.MemFs } {
             std.sys.Fs.make_dir_all("/d")?
             std.sys.write_text("/d/config.json", r#"{"auths":{"ghcr.io":{"auth":"bWFyaWE6czplOmE="}}}"#)?
-            assert opened(login_for("/d", "", "ghcr.io/a/b")).contains("\"password\":\"s:e:a\"")
-            assert login_for("/d", "", "nginx") == ""
-            assert login_for("/vazio", "", "ghcr.io/a/b") == ""
+            assert opened(login_for(at("/d"), "", "ghcr.io/a/b")).contains("\"password\":\"s:e:a\"")
+            assert login_for(at("/d"), "", "nginx") == ""
+            assert login_for(at("/vazio"), "", "ghcr.io/a/b") == ""
             std.sys.write_text("/d/config.json", r#"{"credsStore":"blooder-nao-existe"}"#)?
-            assert login_for("/d", "", "ghcr.io/a/b") == ""
+            assert login_for(at("/d"), "", "ghcr.io/a/b") == ""
         }
     }
 }

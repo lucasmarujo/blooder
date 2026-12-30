@@ -3,12 +3,13 @@ namespace app
 @derive(std.Json, Eq, Show) pub struct Prefs {
     @std.Json(default: true) claro: bool
     @std.Json(default: true) motor: bool
+    @std.Json(default: true) podman: bool
     @std.Json(default: true) com_windows: bool
     @std.Json(default: true) idioma: str
 }
 
 fn load_prefs(folder: str) -> Prefs needs { std.sys.Fs } {
-    let none = Prefs { claro: false, motor: false, com_windows: false, idioma: "" }
+    let none = Prefs { claro: false, motor: false, podman: false, com_windows: false, idioma: "" }
     if folder == "" { return none }
     let text = std.sys.Fs.read_text(std.path.join(folder, words.PREFS_FILE)) ?? ""
     std.json.decode<Prefs>(text) ?? none

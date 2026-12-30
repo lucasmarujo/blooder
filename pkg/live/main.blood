@@ -25,7 +25,7 @@ priv fn pull(at: transport.Endpoint, image: str, quit: std.sync.Atomic<u32>) -> 
 }
 
 priv fn has_image(list: Vec<docker_api.Image>, image: str) -> bool {
-    for i in list { if i.name == image { return true } }
+    for i in list { if i.name == image || i.name.ends_with("/$image") { return true } }
     false
 }
 
@@ -123,7 +123,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, transport.PipeSys } {
         match try run(docker_api.Lookup.from_env()) {
             .Ok(_) => { say("tudo certo"); 0u8 }
-            .Err(e) => { say("falhou: ${e.text().say(.En)}"); 1u8 }
+            .Err(e) => { say("falhou: ${e.text(.Docker).say(.En)}"); 1u8 }
         }
     }
 }

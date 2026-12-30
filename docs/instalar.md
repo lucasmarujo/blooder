@@ -6,7 +6,7 @@ O Blooder é grátis para instalar e usar. Não pode copiar, redistribuir, modif
 
 ## Windows 10 ou 11 (64 bits)
 
-1. Baixe `Blooder-0.3.0-windows-x64.exe` e abra.
+1. Baixe `Blooder-0.4.0-windows-x64.exe` e abra.
 2. Se aparecer o aviso azul do Windows, veja [O aviso do Windows](#o-aviso-do-windows).
 3. Abra o Blooder e vá em **Ajustes**. Em **Motor**, escolha **Motor do Blooder**. Na primeira vez ele baixa cerca de 83 MB do motor e até 154 MB dos comandos do Blooder (`docker` e Compose).
 4. Abra um terminal novo e rode:
@@ -40,7 +40,7 @@ Computadores de empresa podem bloquear programas sem assinatura. Nesse caso, fal
 
 O Blooder usa o Docker que já está no computador. Se faltar, ele mostra o comando para instalar.
 
-A 0.3.0 ainda não foi testada no Linux. Por enquanto, use os arquivos da [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0).
+A 0.4.0 ainda não foi testada no Linux. Por enquanto, use os arquivos da [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0).
 
 Debian 12, Ubuntu 22.04 ou mais novos:
 
@@ -57,6 +57,41 @@ tar xzf blooder-0.1.0-linux-x86_64.tar.gz
 
 A janela precisa de Vulkan. No Debian e no Ubuntu ele vem no pacote `mesa-vulkan-drivers`.
 
+## Podman
+
+O Blooder também funciona com o Podman. Abra **Ajustes** e, em **Motor**, escolha **Podman**. Se não houver Docker e o Podman estiver ligado, a primeira tela também mostra o botão **Usar o Podman**. Nada muda para quem usa o Docker ou o motor do Blooder.
+
+O Blooder acha o endereço sozinho:
+
+| Sistema | Endereço |
+|---|---|
+| Windows | O pipe da sua `podman machine` |
+| Linux, sem root | `$XDG_RUNTIME_DIR/podman/podman.sock` |
+| Linux, com root | `/run/podman/podman.sock` |
+
+Se você puser outro endereço local em `CONTAINER_HOST`, o Blooder usa esse. No terminal, `DOCKER_HOST` e `DOCKER_CONTEXT` valem mais que a escolha em **Ajustes**.
+
+Se o Podman estiver desligado, ligue:
+
+```sh
+podman machine start
+systemctl --user enable --now podman.socket
+```
+
+O primeiro é para o Windows, o segundo para o Linux.
+
+**O que foi testado:** Podman 6.2.1. No Windows: containers, Compose, imagens, volumes, redes, logs, terminal, limpeza e login. No Linux, com e sem root: a linha de comando e a parte que fala com o Podman, mas não a janela. Os arquivos de Linux publicados ainda são os da 0.1.0, que não tem Podman. Outras versões do Podman não foram testadas.
+
+**Limites:**
+
+- O Compose precisa do Docker Compose no computador. O motor do Blooder traz ele no Windows. No Windows, `blooder up` e `blooder down` no terminal sempre usam o motor do Blooder. Para usar o Podman, ligue o projeto pelo app.
+- Pods não aparecem como pods, só os containers deles.
+- Não há cache de build para limpar.
+- `blooder import` não copia do Podman.
+- O Podman precisa estar neste computador.
+
+**Apareceu "nftables error" ao ligar um container?** Isso vem do Podman, não do Blooder. Vimos com o Podman 6.2.1 no kernel 6.6.87.2 do WSL, que parece não ter uma peça que a rede do Podman pede. Nos testes, passamos por isso com `firewall_driver="none"` em `[network]`, no `containers.conf` da máquina. Isso desliga as regras de rede do Podman, então só use numa máquina de teste.
+
 ## macOS
 
 Ainda não existe versão para macOS, e não há data. O que falta está na [fase 6 do planejamento](planejamento.md#fase-6-macos-futura).
@@ -67,12 +102,12 @@ O resultado precisa ser igual ao desta tabela, que também vem em `SHA256SUMS-wi
 
 | Arquivo | SHA-256 |
 |---|---|
-| `Blooder-0.3.0-windows-x64.exe` | `31bb226276c692edc81005494253947ccf824048da86802054701d6a5e1e9c88` |
+| `Blooder-0.4.0-windows-x64.exe` | `f427e06062331d908f66114c119f5b3359e15d91430bd4be983dda958380d09c` |
 | `blooder_0.1.0_amd64.deb` | `63199215dea8fe1bb527ac01eeb811034b47c4d2450dd3a6711ade7a479df78a` |
 | `blooder-0.1.0-linux-x86_64.tar.gz` | `1e72a89b07966f62b10a6afc85eecf303e8ae584c93f2b03bb62c83885fefce1` |
 
 ```powershell
-Get-FileHash .\Blooder-0.3.0-windows-x64.exe
+Get-FileHash .\Blooder-0.4.0-windows-x64.exe
 ```
 
 ```sh

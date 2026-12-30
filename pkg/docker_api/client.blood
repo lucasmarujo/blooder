@@ -29,9 +29,9 @@ fn head_end(rx: [u8]) -> Option<u64> {
 
 fn offline(kind: std.sys.IoKind) -> ApiError {
     match kind {
-        .NotFound => .Offline { reason: .NoDocker, cause: .Missing }
-        .Denied => .Offline { reason: .NoPermission, cause: .Denied }
-        _ => .Offline { reason: .ConnectionLost, cause: .Dropped }
+        .NotFound => .Offline { cause: .Missing }
+        .Denied => .Offline { cause: .Denied }
+        _ => .Offline { cause: .Dropped }
     }
 }
 

@@ -1,6 +1,8 @@
 namespace docker_api
 
 const HUB_KEY: str = "https://index.docker.io/v1/"
+const PODMAN_HUB_KEY: str = "docker.io"
+const PODMAN_LOGINS: str = "auth.json"
 const TOKEN_USER: str = "<token>"
 const HELPER_PREFIX: str = "docker-credential-"
 const HELPER_NS: u64 = 15_000_000_000u64
@@ -83,12 +85,22 @@ priv fn ask_helper(program: str, registry: str) -> SecretWire needs { std.sys.Pr
     std.json.decode<SecretWire>(output.stdout)?
 }
 
-pub fn login_for(folder: str, helpers: str, image: str) -> str needs { std.sys.Fs, std.sys.Process } {
-    let wire = match try std.json.decode<LoginWire>(read_or_empty(std.path.join(folder, "config.json"))) {
+pub fn login_for(l: Lookup, helpers: str, image: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let registry = registry_of(image)
+    if l.brand is .Podman {
+        for folder in [std.path.join(l.podman.runtime, "containers"), l.podman.logins.clone()] {
+            let found = login_in(std.path.join(folder, PODMAN_LOGINS), helpers, if registry == HUB_KEY { PODMAN_HUB_KEY } else { registry })
+            if found != "" { return found }
+        }
+    }
+    login_in(std.path.join(l.folder, "config.json"), helpers, registry)
+}
+
+priv fn login_in(file: str, helpers: str, registry: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let wire = match try std.json.decode<LoginWire>(read_or_empty(file)) {
         .Ok(found) => found
         .Err(_) => return ""
     }
-    let registry = registry_of(image)
     let helper = helper_of(wire, registry)
     if helper == "" { return written_login(wire, registry) }
     let answer: Option<SecretWire> = try ask_helper(helper_program(helpers, helper), registry)

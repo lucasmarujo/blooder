@@ -3,6 +3,8 @@ namespace docker_api
 const NONE_TAG: str = "<none>:<none>"
 pub const NO_NAME: str = "<none>"
 const BUILTIN: [str; 3] = ["bridge", "host", "none"]
+const PODMAN_BRIDGE: str = "podman"
+const PODMAN_BRIDGE_ID: str = "2f259bab93aaaaa2542ba43ef33eb990d0999ee1b9924b557b7be53c0b7a1bb9"
 const SLOW_MS: u64 = 300000u64
 const LOOPBACK: str = "127.0.0.1"
 
@@ -33,7 +35,7 @@ pub struct Detail {
 
 @derive(Copy, Eq, Show) pub struct Disk { pub images: DiskUse, pub containers: DiskUse, pub volumes: DiskUse, pub cache: DiskUse }
 
-pub struct Version { pub engine: str, pub api: str, pub system: str }
+pub struct Version { pub engine: str, pub api: str, pub system: str, pub brand: Brand }
 
 @derive(Copy, Eq, Show) pub enum Kind { Image, Volume, Network }
 
@@ -94,7 +96,10 @@ pub struct Version { pub engine: str, pub api: str, pub system: str }
     @std.Json(default: true) RW: bool
 }
 
-@derive(std.Json) struct AddressWire { @std.Json(default: true) IPAddress: str }
+@derive(std.Json) struct AddressWire {
+    @std.Json(default: true) IPAddress: str
+    @std.Json(default: true) NetworkID: str
+}
 
 @derive(std.Json) struct NetworksWire { @std.Json(default: true) Networks: Option<Map<str, AddressWire>> }
 
@@ -146,6 +151,21 @@ pub struct Version { pub engine: str, pub api: str, pub system: str }
     @std.Json(default: true) BuildCache: Option<Vec<OldCacheWire>>
 }
 
+@derive(std.Json) struct ImageItemsWire {
+    @std.Json(default: true) TotalSize: i64
+    @std.Json(default: true) Items: Option<Vec<OldImageWire>>
+}
+
+@derive(std.Json) struct ContainerItemsWire { @std.Json(default: true) Items: Option<Vec<OldContainerWire>> }
+
+@derive(std.Json) struct VolumeItemsWire { @std.Json(default: true) Items: Option<Vec<OldVolumeWire>> }
+
+@derive(std.Json) struct ItemsWire {
+    @std.Json(default: true) ImageUsage: Option<ImageItemsWire>
+    @std.Json(default: true) ContainerUsage: Option<ContainerItemsWire>
+    @std.Json(default: true) VolumeUsage: Option<VolumeItemsWire>
+}
+
 @derive(std.Json, Copy) struct DiskWire {
     @std.Json(default: true) ImageUsage: Option<UsageWire>
     @std.Json(default: true) ContainerUsage: Option<UsageWire>
@@ -153,11 +173,14 @@ pub struct Version { pub engine: str, pub api: str, pub system: str }
     @std.Json(default: true) BuildCacheUsage: Option<UsageWire>
 }
 
+@derive(std.Json) struct ComponentWire { @std.Json(default: true) Name: str }
+
 @derive(std.Json) struct VersionWire {
     @std.Json(default: true) Version: str
     @std.Json(default: true) ApiVersion: str
     @std.Json(default: true) Os: str
     @std.Json(default: true) Arch: str
+    @std.Json(default: true) Components: Option<Vec<ComponentWire>>
 }
 
 @derive(std.Json, Copy) struct ReclaimedWire { @std.Json(default: true) SpaceReclaimed: u64 }
@@ -274,8 +297,18 @@ fn DiskUse.add(mut d: DiskUse, size: i64, free: bool) {
     if free { d.free += bytes }
 }
 
-priv fn old_disk(json: str) -> Disk fails { std.json.Bad } {
-    let w = std.json.decode<OldDiskWire>(json)?
+priv fn uncounted(w: Option<UsageWire>) -> bool { match w { .Some(u) => u.TotalCount == 0u64, .None => true } }
+
+priv fn listed(json: str) -> OldDiskWire fails { std.json.Bad } {
+    let w = std.json.decode<ItemsWire>(json)?
+    let out = OldDiskWire { LayersSize: 0i64, Images: .None, Containers: .None, Volumes: .None, BuildCache: .None }
+    if w.ImageUsage is .Some(u) { out.LayersSize = u.TotalSize; out.Images = u.Items.clone() }
+    if w.ContainerUsage is .Some(u) { out.Containers = u.Items.clone() }
+    if w.VolumeUsage is .Some(u) { out.Volumes = u.Items.clone() }
+    out
+}
+
+priv fn added_up(w: OldDiskWire) -> Disk {
     let images = use_of(.None)
     let containers = use_of(.None)
     let volumes = use_of(.None)
@@ -292,13 +325,19 @@ priv fn old_disk(json: str) -> Disk fails { std.json.Bad } {
 
 pub fn parse_disk(json: str) -> Disk fails { std.json.Bad } {
     let w = std.json.decode<DiskWire>(json)?
-    if w.ImageUsage is .None && w.ContainerUsage is .None && w.VolumeUsage is .None && w.BuildCacheUsage is .None { return old_disk(json)? }
+    if w.ImageUsage is .None && w.ContainerUsage is .None && w.VolumeUsage is .None && w.BuildCacheUsage is .None { return added_up(std.json.decode<OldDiskWire>(json)?) }
+    if uncounted(w.ImageUsage) && uncounted(w.ContainerUsage) && uncounted(w.VolumeUsage) && uncounted(w.BuildCacheUsage) { return added_up(listed(json)?) }
     Disk { images: use_of(w.ImageUsage), containers: use_of(w.ContainerUsage), volumes: use_of(w.VolumeUsage), cache: use_of(w.BuildCacheUsage) }
+}
+
+priv fn brand_of(parts: Option<Vec<ComponentWire>>) -> Brand {
+    if parts is .Some(list) { for c in list { if c.Name == PODMAN_ENGINE { return .Podman } } }
+    .Docker
 }
 
 pub fn parse_version(json: str) -> Version fails { std.json.Bad } {
     let w = std.json.decode<VersionWire>(json)?
-    Version { engine: w.Version.clone(), api: w.ApiVersion.clone(), system: "${w.Os}/${w.Arch}" }
+    Version { engine: w.Version.clone(), api: w.ApiVersion.clone(), system: "${w.Os}/${w.Arch}", brand: brand_of(w.Components) }
 }
 
 pub struct Pull { priv layers: Map<str, AmountWire>, priv partial: Vec<u8>, pub status: str, pub error: str }

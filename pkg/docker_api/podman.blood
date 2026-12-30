@@ -1,0 +1,85 @@
+namespace docker_api
+
+const PODMAN_ENGINE: str = "Podman Engine"
+const PODMAN_MACHINE: str = "podman-machine-default"
+const PODMAN_PREFIX: str = "podman"
+const PODMAN_ROOT: str = "-root"
+const PODMAN_SOCKET: str = "podman/podman.sock"
+const RUN_FOLDER: str = "/run"
+const PIPE_FOLDER: str = r"\\.\pipe\"
+
+@derive(Copy, Eq, Show) pub enum Brand { Docker, Podman }
+
+pub struct PodmanPlace { pub host: str = "", pub runtime: str = "", pub config: str = "", pub logins: str = "" }
+
+@derive(std.Json) struct ChosenWire { @std.Json(default: true) podman: bool }
+
+@derive(std.Json) struct LinkWire { @std.Json(default: true) IsMachine: bool }
+
+@derive(std.Json) struct LinksWire {
+    @std.Json(default: true) Default: str
+    @std.Json(default: true) Connections: Option<Map<str, LinkWire>>
+}
+
+@derive(std.Json) struct ConnectionsWire { @std.Json(default: true) Connection: Option<LinksWire> }
+
+pub fn Brand.title(b: Brand) -> str {
+    match b {
+        .Docker => "Docker"
+        .Podman => "Podman"
+    }
+}
+
+fn PodmanPlace.from_env(home: str) -> PodmanPlace needs { std.sys.Env } {
+    let logins = std.path.join(std.path.join(home, ".config"), "containers")
+    PodmanPlace {
+        host: std.sys.Env.var("CONTAINER_HOST") ?? ""
+        runtime: std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+        config: if std.os.target() is .Windows { std.path.join(std.sys.Env.var("APPDATA") ?? "", "containers") } else { logins.clone() }
+        logins
+    }
+}
+
+fn machine_of(json: str) -> str {
+    let wire = std.json.decode<ConnectionsWire>(json) ?? return ""
+    let links = match wire.Connection {
+        .Some(found) => found
+        .None => return ""
+    }
+    let machines: Vec<str> = []
+    if links.Connections is .Some(map) { for (name, link) in map.entries() { if link.IsMachine { machines.push(name.clone()) } } }
+    if machines.len() == 0u64 { return "" }
+    let name = if machines.contains(links.Default) { links.Default.clone() } else { machines[0].clone() }
+    name.strip_suffix(PODMAN_ROOT) ?? name
+}
+
+fn PodmanPlace.machine(p: PodmanPlace) -> str needs { std.sys.Fs } { machine_of(read_or_empty(std.path.join(p.config, "podman-connections.json"))) }
+
+fn pipe_of(machine: str) -> str {
+    let name = if machine == "" { PODMAN_MACHINE } else { machine }
+    if name.starts_with(PODMAN_PREFIX) { "$PIPE_FOLDER$name" } else { "$PIPE_FOLDER$PODMAN_PREFIX-$name" }
+}
+
+fn PodmanPlace.socket(p: PodmanPlace) -> str needs { std.sys.Fs } {
+    let shared = std.path.join(RUN_FOLDER, PODMAN_SOCKET)
+    if p.runtime == "" { return shared }
+    let own = std.path.join(p.runtime, PODMAN_SOCKET)
+    if !(std.sys.Fs.exists(own) ?? false) && (std.sys.Fs.exists(shared) ?? false) { shared } else { own }
+}
+
+fn locate_podman(p: PodmanPlace) -> transport.Endpoint needs { std.sys.Fs } fails { ApiError } {
+    if p.host != "" { return endpoint_of(p.host)? }
+    if std.os.target() is .Windows { .Pipe { path: pipe_of(p.machine()) } } else { .Socket { path: p.socket() } }
+}
+
+pub fn chosen_brand(folder: str) -> Brand needs { std.sys.Fs } {
+    let wire = std.json.decode<ChosenWire>(read_or_empty(std.path.join(folder, words.PREFS_FILE))) ?? ChosenWire { podman: false }
+    if wire.podman { .Podman } else { .Docker }
+}
+
+pub fn has_podman(l: Lookup, quit: std.sync.Atomic<u32>) -> bool needs { Io, std.sys.Fs } {
+    match try locate_podman(l.podman) {
+        .Ok(at) => (try version(at, quit)) is .Ok(_)
+        .Err(_) => false
+    }
+}

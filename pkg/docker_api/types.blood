@@ -24,7 +24,7 @@ pub struct Container {
 @derive(Copy, Eq, Show) pub struct Usage { pub cpu_total: u64, pub system_total: u64, pub cpus: u64, pub memory: u64 }
 
 pub enum ApiError {
-    Offline { reason: words.Text, cause: Cause }
+    Offline { cause: Cause }
     Refused { code: u16, message: words.Text }
     BadReply
     TimedOut
@@ -119,8 +119,10 @@ pub fn parse_containers(json: str) -> Vec<Container> fails { std.json.Bad } {
     [container_of(w) for w in wires]
 }
 
+priv fn network_name(name: str, a: AddressWire) -> str { if name == PODMAN_BRIDGE && a.NetworkID == PODMAN_BRIDGE_ID { BUILTIN[0].clone() } else { name.clone() } }
+
 priv fn network_names(w: Option<NetworksWire>) -> Vec<str> {
-    if w is .Some(n) && n.Networks is .Some(map) { [name.clone() for (name, _) in map.entries()] } else { [] }
+    if w is .Some(n) && n.Networks is .Some(map) { [network_name(name, a) for (name, a) in map.entries()] } else { [] }
 }
 
 priv fn container_of(w: ContainerWire) -> Container {
@@ -165,12 +167,21 @@ pub fn Usage.cpu_percent(now: Usage, before: Usage) -> f32 {
     (used / all * now.cpus.to_f64() * 100.0).to_f32()
 }
 
-pub fn ApiError.text(e: ApiError) -> words.Text {
+fn Cause.text(c: Cause, engine: str) -> words.Text {
+    match c {
+        .Missing => .NoEngine(engine.clone())
+        .Denied => .NoPermission(engine.clone())
+        .Dropped => .ConnectionLost(engine.clone())
+        .Remote => .RemoteEngine(engine.clone())
+    }
+}
+
+pub fn ApiError.text(e: ApiError, brand: Brand) -> words.Text {
     match e {
-        .Offline { reason, .. } => reason.clone()
-        .Refused { code, message } => if message is .Nothing { .DockerError(code.to_u64()) } else { message.clone() }
-        .BadReply => .BadReply
-        .TimedOut => .DockerSlow
+        .Offline { cause } => cause.text(brand.title())
+        .Refused { code, message } => if message is .Nothing { .EngineError { engine: brand.title(), code: code.to_u64() } } else { message.clone() }
+        .BadReply => .BadReply(brand.title())
+        .TimedOut => .EngineSlow(brand.title())
         .Cancelled => .Cancelled
     }
 }

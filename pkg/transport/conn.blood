@@ -22,6 +22,13 @@ pub fn Endpoint.parse(host: str) -> Option<Endpoint> {
     .None
 }
 
+pub fn Endpoint.host(at: Endpoint) -> str {
+    match at {
+        .Pipe { path } => "$PIPE_SCHEME${path.replace("\\", "/")}"
+        .Socket { path } => "$SOCKET_SCHEME$path"
+    }
+}
+
 pub fn Conn.open(at: Endpoint) -> Conn needs { PipeSys, std.os.Libc, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     match at {
         .Pipe { path } => {

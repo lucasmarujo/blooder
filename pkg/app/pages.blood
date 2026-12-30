@@ -6,6 +6,7 @@ const THING_USE_W: f32 = 120.0
 const LOG_INSET: f32 = 24.0
 const PULL_W: f32 = 220.0
 const DISK_W: f32 = 110.0
+const MARK_W: f32 = 760.0
 
 fn white() -> ui.Color { ui.Color.from_rgb(0xffffffu32, 1.0) }
 
@@ -57,8 +58,8 @@ fn pull_box(mut v: ui.View<Msg>, s: State, p: Palette) {
     }
 }
 
-fn uses_text(t: Thing, l: words.Lang) -> str {
-    if t.fixed { return words.Text.FromDocker.say(l) }
+fn uses_text(t: Thing, brand: docker_api.Brand, l: words.Lang) -> str {
+    if t.fixed { return words.Text.FromEngine(brand.title()).say(l) }
     if t.uses == 0u64 { words.Text.Unused.say(l) } else { words.Text.UsedBy(t.uses).say(l) }
 }
 
@@ -77,14 +78,14 @@ fn thing_row(mut v: ui.View<Msg>, ix: u64, at: u64, name_w: f32, s: State, p: Pa
         v.row("line", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
             v.on_click(.PickThing(t.name.clone()))
             v.describe_label(t.title(s.lang))
-            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, uses_text(t, s.lang))
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, uses_text(t, s.brand, s.lang))
             v.col("name", ui.Box { w: .Fixed { pt: name_w }, gap: 2.0 }) { mut v =>
                 let name = fit(mut v, t.title(s.lang), ui.Font.sized(13.5, ui.FACE_MEDIUM), name_w)
                 label(mut v, "title", name, 13.5, ui.FACE_MEDIUM, p.text)
                 if t.sub != "" { label(mut v, "sub", fit(mut v, t.sub, ui.Font.sized(12.0, ui.FACE_REGULAR), name_w), 12.0, ui.FACE_REGULAR, p.muted) }
             }
             cell(mut v, "info", t.info_text(s.lang), THING_INFO_W, p.text)
-            cell(mut v, "uses", uses_text(t, s.lang), THING_USE_W, if t.uses > 0u64 { p.ok } else { p.muted })
+            cell(mut v, "uses", uses_text(t, s.brand, s.lang), THING_USE_W, if t.uses > 0u64 { p.ok } else { p.muted })
         }
     }
 }
@@ -106,7 +107,7 @@ fn things_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         return
     }
     if !(s.page.load is .Ready) {
-        notice(mut v, s.say(.Loading), s.say(.AskingDocker), p)
+        notice(mut v, s.say(.Loading), s.say(.Asking(s.brand_name())), p)
         return
     }
     if s.page.rows.len() == 0u64 {
@@ -155,7 +156,7 @@ fn thing_detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
                 .Volumes => { fact(mut v, "sub", s.say(.Project), if t.sub == "" { s.say(.NoneSet) } else { t.sub }, p); fact(mut v, "info", s.say(.Kind), t.info_text(s.lang), p); fact(mut v, "place", s.say(.Location), t.place, p) }
                 _ => { fact(mut v, "sub", s.say(.Addresses), if t.sub == "" { s.say(.NoneSet) } else { t.sub }, p); fact(mut v, "info", s.say(.Kind), t.info_text(s.lang), p) }
             }
-            fact(mut v, "uses", s.say(.InUseBy), uses_text(t, s.lang), p)
+            fact(mut v, "uses", s.say(.InUseBy), uses_text(t, s.brand, s.lang), p)
         }
         if t.uses > 0u64 {
             v.col("users", ui.Box { gap: 6.0 }) { mut v =>
@@ -166,7 +167,7 @@ fn thing_detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
         if s.screen is .Images { run_form(mut v, s, p) }
         v.space()
         if t.fixed {
-            label(mut v, "keep", s.say(.DockerNetwork), 12.5, ui.FACE_REGULAR, p.muted)
+            label(mut v, "keep", s.say(.EngineNetwork(s.brand_name())), 12.5, ui.FACE_REGULAR, p.muted)
         } else if t.uses > 0u64 {
             label(mut v, "keep", s.say(.InUseRemoveFirst), 12.5, ui.FACE_REGULAR, p.muted)
         } else if s.page.asking {
@@ -247,7 +248,7 @@ fn disk_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
     v.col("disk", ui.Box { h: .Fill, gap: 12.0, style: st }) { mut v =>
         v.row("measure", ui.Box { h: .Fixed { pt: CONTROL }, gap: 12.0, align: .Center }) { mut v =>
             if s.disk_busy {
-                label(mut v, "wait", s.say(.DiskWorking), 13.0, ui.FACE_REGULAR, p.warn)
+                label(mut v, "wait", s.say(.DiskWorking(s.brand_name())), 13.0, ui.FACE_REGULAR, p.warn)
             } else {
                 text_button(mut v, "go", if s.disk is .Some(_) { s.say(.MeasureAgain) } else { s.say(.MeasureDisk) }, p.brand, white(), .Hug, .Measure)
             }
@@ -268,7 +269,7 @@ fn disk_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         }
         prune_row(mut v, "prune-containers", .Containers, s, p)
         prune_row(mut v, "prune-images", .Images, s, p)
-        prune_row(mut v, "prune-cache", .Cache, s, p)
+        if !(s.brand is .Podman) { prune_row(mut v, "prune-cache", .Cache, s, p) }
         label(mut v, "volumes-note", s.say(.VolumesNote), 12.5, ui.FACE_REGULAR, p.muted)
     }
 }
@@ -324,13 +325,12 @@ fn settings_page(mut v: ui.View<Msg>, s: State, w: f32, p: Palette) {
         }
         v.row("engine", ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
             cell(mut v, "name", s.say(.Engine), SETTING_W, p.text)
-            if s.can_own {
-                choice(mut v, "docker", s.say(.LocalDocker), !s.own, .UseOwn(false), p)
-                choice(mut v, "own", s.say(.BlooderEngine), s.own, .UseOwn(true), p)
-            }
-            link_mark(mut v, s.link, s.own, p, s.lang)
+            choice(mut v, "docker", s.say(.LocalDocker), s.motor is .Docker, .Use(.Docker), p)
+            if s.can_own { choice(mut v, "own", s.say(.BlooderEngine), s.owns(), .Use(.Blooder), p) }
+            choice(mut v, "podman", docker_api.Brand.Podman.title(), s.motor is .Podman, .Use(.Podman), p)
+            if w >= MARK_W { link_mark(mut v, s.link, s.engine_name(), p, s.lang) }
         }
-        if s.can_own && s.own { own_settings(mut v, s, p) }
+        if s.owns() { own_settings(mut v, s, p) }
         cell(mut v, "license-title", s.say(.License), SETTING_W, p.text)
         label(mut v, "license", s.say(.LicenseNote), 12.5, ui.FACE_REGULAR, p.muted)
     }

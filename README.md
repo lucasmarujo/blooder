@@ -43,7 +43,7 @@ Written in [Blood](https://github.com/anomalyco/blood). No Electron, no webview.
 
 ### Windows 10 or 11 (64-bit)
 
-1. Download `Blooder-0.3.0-windows-x64.exe` from [Releases](https://github.com/lucasmarujo/blooder/releases) and open it.
+1. Download `Blooder-0.4.0-windows-x64.exe` from [Releases](https://github.com/lucasmarujo/blooder/releases) and open it.
 2. In Blooder, open **Settings**. Under **Engine**, choose **Blooder engine**.
 3. Open a new terminal and run:
 
@@ -56,17 +56,17 @@ Blooder starts in the language of your Windows. You can change it in **Settings*
 
 You need WSL 2. If you do not have it, run `wsl --install --no-distribution` as administrator and restart.
 
-The installer is not signed yet, so Windows may show "Unknown publisher". [Check the file](https://github.com/lucasmarujo/blooder/blob/v0.3.0/docs/install.md#check-the-file) before you open it.
+The installer is not signed yet, so Windows may show "Unknown publisher". [Check the file](https://github.com/lucasmarujo/blooder/blob/v0.4.0/docs/install.md#check-the-file) before you open it.
 
 ### Linux (x86-64)
 
-Blooder uses the Docker already on your computer. Version 0.3.0 has not been tested on Linux yet, so use the `.deb` or `.tar.gz` from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0), which is only in Portuguese:
+Blooder uses the Docker already on your computer. Version 0.4.0 has not been tested on Linux yet, so use the `.deb` or `.tar.gz` from [0.1.0](https://github.com/lucasmarujo/blooder/releases/tag/v0.1.0), which is only in Portuguese:
 
 ```sh
 sudo apt install ./blooder_0.1.0_amd64.deb
 ```
 
-See the [full install guide](https://github.com/lucasmarujo/blooder/blob/v0.3.0/docs/install.md).
+See the [full install guide](https://github.com/lucasmarujo/blooder/blob/v0.4.0/docs/install.md).
 
 ## How light is it?
 
@@ -108,8 +108,8 @@ The app, the engine bridge and the command line are written in Blood, and the wi
 ## Good to know
 
 - **No macOS version yet.** It is a [future phase](docs/planejamento.md#fase-6-macos-futura), with no date.
-- **No Podman support yet.** Follow [issue #1](https://github.com/lucasmarujo/blooder/issues/1).
-- **On Windows, containers cannot reach programs that only listen on `localhost`.** Docker Desktop can do this. [Here is the workaround](https://github.com/lucasmarujo/blooder/blob/v0.3.0/docs/install.md#a-container-talking-to-windows).
+- **Podman support is new.** It is in the Windows version and was tested with Podman 6.2.1. [How to use it and its limits](https://github.com/lucasmarujo/blooder/blob/v0.4.0/docs/install.md#podman).
+- **On Windows, containers cannot reach programs that only listen on `localhost`.** Docker Desktop can do this. [Here is the workaround](https://github.com/lucasmarujo/blooder/blob/v0.4.0/docs/install.md#a-container-talking-to-windows).
 - **`blooder import` does not copy containers or networks.** Create them again with `blooder up`.
 - **Blood is pre-alpha**, and it changes between versions.
 

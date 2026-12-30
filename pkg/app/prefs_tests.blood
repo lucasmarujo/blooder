@@ -3,11 +3,11 @@ namespace app
 test "the theme choice survives a restart and a broken file is ignored" {
     provide { std.sys.Fs = std.sys.MemFs } {
         assert !load_prefs("/cfg").claro
-        assert save_prefs("/cfg", Prefs { claro: true, motor: true, com_windows: false, idioma: "" })
+        assert save_prefs("/cfg", Prefs { claro: true, motor: true, podman: false, com_windows: false, idioma: "" })
         assert load_prefs("/cfg").claro && load_prefs("/cfg").motor
         std.sys.write_text("/cfg/ajustes.json", "{quebrado")?
         assert !load_prefs("/cfg").claro
-        assert !save_prefs("", Prefs { claro: true, motor: true, com_windows: false, idioma: "" })
+        assert !save_prefs("", Prefs { claro: true, motor: true, podman: false, com_windows: false, idioma: "" })
     }
 }
 
@@ -79,7 +79,7 @@ test "changing the language changes the texts and is saved" {
 
 test "a notice on the screen follows the language" {
     let s = live()
-    send(mut s, .Lost(.ConnectionLost))
+    send(mut s, .Lost(.ConnectionLost("Docker")))
     send(mut s, .Failed(.SettingNotSaved))
     let before = s.say(s.alert)
     send(mut s, .Speak(.Pt))

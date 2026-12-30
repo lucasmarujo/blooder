@@ -130,7 +130,7 @@ fn motor(args: Vec<str>, l: words.Lang) -> u8 needs { docker_api.Io, engine.Host
         }
         std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
         e => {
-            std.sys.Stdio.eprintln(e.text().say(l))
+            std.sys.Stdio.eprintln(e.text(.Docker).say(l))
             1u8
         }
     }

@@ -107,8 +107,7 @@ fn nav(mut v: ui.View<Msg>, key: str, name: str, i: Icon, count: str, screen: Sc
     }
 }
 
-fn link_mark(mut v: ui.View<Msg>, link: Link, own: bool, p: Palette, l: words.Lang) {
-    let engine = if own { "Blooder" } else { "Docker" }
+fn link_mark(mut v: ui.View<Msg>, link: Link, engine: str, p: Palette, l: words.Lang) {
     let (text, ink): (words.Text, ui.Color) = match link {
         .Demo => (.SampleData, p.warn)
         .Connecting => (.Connecting, p.muted)
@@ -139,7 +138,7 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: Palette) {
         nav(mut v, "settings", s.say(.Settings), .Settings, "", .Settings, s, p)
         let foot = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 0.0 } })
         v.row("foot", ui.Box { gap: 8.0, align: .Center, style: foot }) { mut v =>
-            link_mark(mut v, s.link, s.own, p, s.lang)
+            link_mark(mut v, s.link, s.engine_name(), p, s.lang)
             v.space()
             let (name, i): (str, Icon) = if s.dark { (s.say(.UseLight), .Sun) } else { (s.say(.UseDark), .Moon) }
             icon_button(mut v, "theme", name, i, p.muted, p, .ToggleTheme)
@@ -411,35 +410,41 @@ fn power_button(mut v: ui.View<Msg>, s: State, p: Palette) {
     }
 }
 
+fn podman_button(mut v: ui.View<Msg>, s: State, p: Palette) {
+    if s.offers_podman() { text_button(mut v, "podman", s.say(.UsePodman), p.raised, p.text, .Hug, .Use(.Podman)) }
+}
+
 fn own_offline(mut v: ui.View<Msg>, s: State, reason: words.Text, p: Palette) {
-    let (title, detail): (str, str) = if s.power is .Starting { (s.say(.TurningOnEngine), s.say(.FirstStart)) } else if !s.own { (s.say(.CannotReachDocker), s.say(.KeepTrying(s.say(reason)))) } else if s.alert != .Nothing { (s.say(.EngineDidNotStart), s.say(s.alert)) } else { (s.say(.EngineIsDown), s.say(.DataIsSafe)) }
+    let (title, detail): (str, str) = if s.power is .Starting { (s.say(.TurningOnEngine), s.say(.FirstStart)) } else if !s.owns() { (s.say(.CannotReach(s.brand_name())), s.say(.KeepTrying(s.say(reason)))) } else if s.alert != .Nothing { (s.say(.EngineDidNotStart), s.say(s.alert)) } else { (s.say(.EngineIsDown), s.say(.DataIsSafe)) }
     v.col("own-notice", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
         label(mut v, "title", title, 16.0, ui.FACE_SEMIBOLD, p.text)
         label(mut v, "detail", detail, 13.0, ui.FACE_REGULAR, p.muted)
-        if s.own {
+        if s.owns() {
             if s.power is .Idle { power_button(mut v, s, p) }
-        } else { text_button(mut v, "own", s.say(.UseBlooderEngine), p.raised, p.text, .Hug, .UseOwn(true)) }
+        } else { text_button(mut v, "own", s.say(.UseBlooderEngine), p.raised, p.text, .Hug, .Use(.Blooder)) }
+        podman_button(mut v, s, p)
     }
 }
 
-fn advice(mut v: ui.View<Msg>, help: docker_api.Help, copied: bool, p: Palette, l: words.Lang) {
+fn advice(mut v: ui.View<Msg>, help: docker_api.Help, s: State, p: Palette) {
     v.col("advice", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
-        label(mut v, "title", help.title.say(l), 16.0, ui.FACE_SEMIBOLD, p.text)
-        label(mut v, "detail", help.detail.say(l), 13.0, ui.FACE_REGULAR, p.muted)
+        label(mut v, "title", s.say(help.title), 16.0, ui.FACE_SEMIBOLD, p.text)
+        label(mut v, "detail", s.say(help.detail), 13.0, ui.FACE_REGULAR, p.muted)
         let st = v.style(ui.Style { bg: .Some(p.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
         v.row("command", ui.Box { style: st }) { mut v => label(mut v, "text", help.command, 13.0, ui.FACE_MONO, p.text) }
-        text_button(mut v, "copy", if copied { words.Text.Copied.say(l) } else { words.Text.Copy.say(l) }, p.brand, white(), .Hug, .CopyAdvice)
+        text_button(mut v, "copy", if s.copied { s.say(.Copied) } else { s.say(.Copy) }, p.brand, white(), .Hug, .CopyAdvice)
+        podman_button(mut v, s, p)
     }
 }
 
 fn offline(mut v: ui.View<Msg>, s: State, p: Palette) -> bool {
     match s.link {
         .Connecting => {
-            notice(mut v, s.say(.ConnectingToDocker), s.say(.UsuallyQuick), p)
+            notice(mut v, s.say(.ConnectingTo(s.brand_name())), s.say(.UsuallyQuick), p)
             true
         }
         .Offline { reason } => {
-            if s.advice is .Some(help) { advice(mut v, help, s.copied, p, s.lang) } else if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, s.say(.CannotReachDocker), s.say(.KeepTrying(s.say(reason))), p) }
+            if s.advice is .Some(help) { advice(mut v, help, s, p) } else if s.can_own { own_offline(mut v, s, reason, p) } else { notice(mut v, s.say(.CannotReach(s.brand_name())), s.say(.KeepTrying(s.say(reason))), p) }
             true
         }
         _ => false
@@ -544,7 +549,7 @@ fn detail(mut v: ui.View<Msg>, at: u64, s: State, p: Palette) {
         v.row("actions", ui.Box { h: .Fixed { pt: CONTROL }, gap: 8.0, align: .Center }) { mut v =>
             let white = ui.Color.from_rgb(0xffffffu32, 1.0)
             if c.busy {
-                label(mut v, "wait", s.say(.DockerWorking), 13.0, ui.FACE_REGULAR, p.muted)
+                label(mut v, "wait", s.say(.EngineWorking(s.brand_name())), 13.0, ui.FACE_REGULAR, p.muted)
             } else if live {
                 text_button(mut v, "run", s.say(.Stop), p.raised, p.text, .Fill, order(c, .Stop))
                 text_button(mut v, "restart", s.say(.Restart), p.raised, p.text, .Fill, order(c, .Restart))

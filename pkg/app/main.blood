@@ -140,7 +140,7 @@ pub fn main() -> u8 {
         let state = if demo { sample_state(extra) } else { State.new([], []) }
         let folder = words.prefs_folder()
         state.speak(words.current(folder))
-        let hub = Hub.new(move folder, find_tools(), false)
+        let hub = Hub.new(move folder, find_tools())
         defer hub.release()
         if demo {
             run_window(hub, mut state)
@@ -148,7 +148,7 @@ pub fn main() -> u8 {
         }
         let prefs = load_prefs(hub.prefs)
         state.adopt(prefs, hub.tools.cli != "", engine.load_config(hub.tools.home))
-        if state.own { hub.own.store(1u32, .Release) }
+        hub.motor.with(|mut m| { m = state.motor })
         let look = docker_api.Lookup.from_env()
         scope {
             let link = fork { run_link(hub, look) }

@@ -3,31 +3,31 @@ namespace app
 priv fn ours() -> State {
     let s = live()
     s.outbox.clear()
-    s.adopt(Prefs { claro: true, motor: true, com_windows: true, idioma: "" }, true, engine.Config.standard())
+    s.adopt(Prefs { claro: true, motor: true, podman: false, com_windows: true, idioma: "" }, true, engine.Config.standard())
     s
 }
 
 test "our engine starts with the app, and only when it was chosen and exists" {
     let s = ours()
-    assert s.own && !s.dark && s.autostart && s.power is .Starting && s.outbox[0] is .Power(true)
+    assert s.owns() && !s.dark && s.autostart && s.power is .Starting && s.outbox[0] is .Power(true)
     let other = live()
     other.outbox.clear()
-    other.adopt(Prefs { claro: false, motor: true, com_windows: false, idioma: "" }, false, engine.Config.standard())
-    assert !other.own && other.outbox.len() == 0u64
+    other.adopt(Prefs { claro: false, motor: true, podman: false, com_windows: false, idioma: "" }, false, engine.Config.standard())
+    assert !other.owns() && other.outbox.len() == 0u64
 }
 
 test "changing engines forgets the old list and saves the choice" {
     let s = live()
     s.can_own = true
     s.outbox.clear()
-    send(mut s, .UseOwn(true))
+    send(mut s, .Use(.Blooder))
     assert s.containers.len() == 0u64 && s.link is .Connecting && s.power is .Starting
-    assert s.outbox[0] is .Engine(true) && s.outbox[1] is .Save(p) && p.motor
-    send(mut s, .UseOwn(false))
-    assert s.own
+    assert s.outbox[0] is .Engine(.Blooder) && s.outbox[1] is .Save(p) && p.motor
+    send(mut s, .Use(.Docker))
+    assert s.owns()
     send(mut s, .Powered { on: true, error: .Nothing })
-    send(mut s, .UseOwn(false))
-    assert !s.own && s.power is .Idle
+    send(mut s, .Use(.Docker))
+    assert !s.owns() && s.power is .Idle
 }
 
 test "power is asked once, and a failure is told" {
@@ -80,4 +80,54 @@ test "losing the connection never forgets the order to turn the engine on" {
 test "the engine's own words explain a failure" {
     assert last_line("Baixando...\r\nFalta o WSL.\r\n\r\n") == words.raw("Falta o WSL.")
     assert last_line("") is .CommandFailed
+}
+
+test "podman is a choice of its own, saved, and never turns our engine on" {
+    let s = live()
+    s.outbox.clear()
+    send(mut s, .Use(.Podman))
+    assert s.link is .Connecting && s.power is .Idle && s.engine_name() == "Podman"
+    assert s.outbox.len() == 2u64 && s.outbox[0] is .Engine(.Podman) && s.outbox[1] is .Save(p) && p.podman && !p.motor
+    let again = live()
+    again.adopt(s.prefs(), true, engine.Config.standard())
+    assert again.motor is .Podman
+    send(mut s, .Use(.Blooder))
+    assert s.motor is .Podman
+}
+
+test "the screen names the engine that answered" {
+    let s = live()
+    assert s.engine_name() == "Docker"
+    send(mut s, .Met(.Podman))
+    assert s.engine_name() == "Podman" && s.motor is .Docker
+    send(mut s, .Lost(.EngineOff))
+    assert s.engine_name() == "Docker"
+}
+
+priv fn draws(s: State, key: ui.Id) -> bool {
+    let w = ui.Scene.open<Msg>(8192, 1180.0, 740.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.a11y.node(key) is .Some(_)
+}
+
+test "podman is offered only when docker is missing and podman answers" {
+    let s = live()
+    s.can_own = true
+    send(mut s, .Lost(.EngineOff))
+    let button = ui.key("root").child("main").child("own-notice").child("podman")
+    assert !draws(s, button)
+    send(mut s, .PodmanNear(true))
+    assert draws(s, button)
+    send(mut s, .Use(.Podman))
+    assert !s.offers_podman()
+}
+
+test "cleanup hides the build cache on podman" {
+    let s = live()
+    send(mut s, .Go(.Disk))
+    let row = ui.key("root").child("main").child("disk").child("prune-cache").child("ask")
+    assert draws(s, row)
+    send(mut s, .Met(.Podman))
+    assert !draws(s, row)
 }

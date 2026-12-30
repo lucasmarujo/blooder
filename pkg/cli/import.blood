@@ -86,7 +86,7 @@ priv fn bring_volumes(from: transport.Endpoint, to: transport.Endpoint, list: Ve
         } else if !v.plain {
             words.Text.NotStored
         } else {
-            match try bring_volume(from, to, v, quit) { .Ok(_) => words.Text.Nothing, .Err(e) => e.text() }
+            match try bring_volume(from, to, v, quit) { .Ok(_) => words.Text.Nothing, .Err(e) => e.text(.Docker) }
         }
         if problem == .Nothing { sent.push(v.clone()) } else { failures += 1u64 }
         say(if problem == .Nothing { "[ok]   ${v.name}  ${size(v.size, l)}" } else { words.Text.CopyFailed { name: v.name.clone(), problem: problem.say(l) }.say(l) })?
@@ -110,7 +110,7 @@ priv fn bring_images(from: transport.Endpoint, to: transport.Endpoint, list: Vec
             .Ok(_) => say("[ok]   ${i.name}  ${size(i.size, l)}")?
             .Err(e) => {
                 failures += 1u64
-                say(words.Text.CopyFailed { name: i.name.clone(), problem: e.text().say(l) }.say(l))?
+                say(words.Text.CopyFailed { name: i.name.clone(), problem: e.text(.Docker).say(l) }.say(l))?
             }
         }
     }

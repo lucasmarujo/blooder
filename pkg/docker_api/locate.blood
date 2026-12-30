@@ -11,7 +11,7 @@ const DEFAULT_SOCKET: str = "/var/run/docker.sock"
 
 @derive(std.Json) struct ContextWire { @std.Json(default: true) Endpoints: Option<EndpointsWire> }
 
-pub struct Lookup { pub host: str, pub context: str, pub folder: str }
+pub struct Lookup { pub host: str, pub context: str, pub folder: str, pub brand: Brand = .Docker, pub podman: PodmanPlace = PodmanPlace {} }
 
 fn default_endpoint() -> transport.Endpoint {
     if std.os.target() is .Windows { .Pipe { path: DEFAULT_PIPE } } else { .Socket { path: DEFAULT_SOCKET } }
@@ -23,6 +23,7 @@ pub fn Lookup.from_env() -> Lookup needs { std.sys.Env } {
         host: std.sys.Env.var("DOCKER_HOST") ?? ""
         context: std.sys.Env.var("DOCKER_CONTEXT") ?? ""
         folder: std.sys.Env.var("DOCKER_CONFIG") ?? std.path.join(home, ".docker")
+        podman: PodmanPlace.from_env(home)
     }
 }
 
@@ -39,7 +40,23 @@ fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.read_text(path) ?? ""
 }
 
+pub fn Lookup.choosing(l: Lookup, brand: Brand) -> Lookup {
+    let out = l.clone()
+    out.brand = brand
+    out
+}
+
+pub fn Lookup.is_told(l: Lookup) -> bool { l.host != "" || l.context != "" }
+
+fn endpoint_of(host: str) -> transport.Endpoint fails { ApiError } {
+    match transport.Endpoint.parse(host) {
+        .Some(at) => at
+        .None => fail ApiError.Offline { cause: .Remote }
+    }
+}
+
 pub fn locate(l: Lookup) -> transport.Endpoint needs { std.sys.Fs } fails { ApiError } {
+    if l.brand is .Podman { return locate_podman(l.podman)? }
     let host = l.host.clone()
     if host == "" {
         let name = if l.context == "" { config_context(read_or_empty(std.path.join(l.folder, "config.json"))) } else { l.context.clone() }
@@ -47,8 +64,5 @@ pub fn locate(l: Lookup) -> transport.Endpoint needs { std.sys.Fs } fails { ApiE
         let meta = std.path.join(std.path.join(std.path.join(l.folder, "contexts"), "meta"), std.path.join(context_folder(name), "meta.json"))
         host = context_host(read_or_empty(meta))
     }
-    match transport.Endpoint.parse(host) {
-        .Some(at) => at
-        .None => fail ApiError.Offline { reason: .RemoteDocker, cause: .Remote }
-    }
+    endpoint_of(host)?
 }

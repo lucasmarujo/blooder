@@ -1,0 +1,91 @@
+namespace docker_api
+
+const LINKS: str = r#"{"Connection":{"Default":"podman-machine-default-root","Connections":{"podman-machine-default":{"URI":"ssh://user@127.0.0.1:1/x","IsMachine":true},"podman-machine-default-root":{"URI":"ssh://root@127.0.0.1:1/x","IsMachine":true}}},"Farm":{}}"#
+const DISK: str = r#"{"ImageUsage":{"Items":[{"Containers":4,"SharedSize":0,"Size":700},{"Containers":0,"SharedSize":0,"Size":50}],"TotalSize":750},"ContainerUsage":{"Items":[{"SizeRw":27,"State":"running"},{"State":"created"},{"SizeRw":25,"State":"exited"}]},"VolumeUsage":{"Items":[{"Name":"dados","UsageData":{"RefCount":1,"Size":9}},{"Name":"livre","UsageData":{"RefCount":0,"Size":4}}]},"BuildCacheUsage":{}}"#
+const LIST_PODMAN: str = r#"[{"Id":"a","Names":["/web"],"State":"running","NetworkSettings":{"Networks":{"podman":{"NetworkID":"2f259bab93aaaaa2542ba43ef33eb990d0999ee1b9924b557b7be53c0b7a1bb9"}}}},{"Id":"b","Names":["/solto"],"State":"running","NetworkSettings":{"Networks":null}},{"Id":"c","Names":["/outro"],"State":"running","NetworkSettings":{"Networks":{"podman":{"NetworkID":"ff"}}}}]"#
+
+test "the pipe follows the name of the machine" {
+    assert machine_of(LINKS) == "podman-machine-default"
+    assert machine_of(r#"{"Connection":{"Default":"longe","Connections":{"longe":{"IsMachine":false},"casa":{"IsMachine":true}}}}"#) == "casa"
+    assert machine_of("") == "" && machine_of("{quebrado") == ""
+    assert pipe_of("") == r"\\.\pipe\podman-machine-default" && pipe_of("casa") == r"\\.\pipe\podman-casa"
+}
+
+test "on linux the user's own socket comes first" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let p = PodmanPlace { runtime: "/run/user/1000" }
+        assert p.socket() == std.path.join("/run/user/1000", PODMAN_SOCKET)
+        std.sys.Fs.make_dir_all("/run/podman")?
+        std.sys.write_text(std.path.join(RUN_FOLDER, PODMAN_SOCKET), "")?
+        assert p.socket() == std.path.join(RUN_FOLDER, PODMAN_SOCKET)
+        std.sys.Fs.make_dir_all("/run/user/1000/podman")?
+        std.sys.write_text(std.path.join("/run/user/1000", PODMAN_SOCKET), "")?
+        assert p.socket() == std.path.join("/run/user/1000", PODMAN_SOCKET)
+    }
+}
+
+test "podman is used only when chosen, and a remote one is refused" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let look = Lookup { host: "", context: "", folder: "/d", podman: PodmanPlace { host: "unix:///tmp/p.sock" } }
+        assert locate(look)? == default_endpoint()
+        assert locate(look.choosing(.Podman))? == transport.Endpoint.Socket { path: "/tmp/p.sock" }
+        look.podman.host = "ssh://user@host/x"
+        assert (try locate(look.choosing(.Podman))) is .Err(e) && e.text(.Podman) == words.Text.RemoteEngine("Podman")
+    }
+}
+
+test "the choice is read from the settings, and old settings mean docker" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        assert chosen_brand("/cfg") is .Docker
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.write_text("/cfg/ajustes.json", r#"{"claro":true,"motor":false}"#)?
+        assert chosen_brand("/cfg") is .Docker
+        std.sys.write_text("/cfg/ajustes.json", r#"{"podman":true}"#)?
+        assert chosen_brand("/cfg") is .Podman
+    }
+}
+
+test "the version tells docker and podman apart" {
+    assert parse_version(r#"{"Version":"6.2.1","Components":[{"Name":"Podman Engine"},{"Name":"Conmon"}]}"#)?.brand is .Podman
+    assert parse_version(r#"{"Version":"29.0.0","Components":[{"Name":"Engine"}]}"#)?.brand is .Docker
+    assert parse_version(r#"{"Version":"20.0.0"}"#)?.brand is .Docker
+}
+
+test "podman's disk use is added up from its lists" {
+    let d = parse_disk(DISK)?
+    assert d.images == DiskUse { count: 2u64, total: 750u64, free: 50u64 }
+    assert d.containers == DiskUse { count: 3u64, total: 52u64, free: 25u64 }
+    assert d.volumes == DiskUse { count: 2u64, total: 13u64, free: 4u64 }
+    assert d.cache.count == 0u64
+}
+
+test "podman's default network is counted, and a network of the same name is not mixed up" {
+    let list = parse_containers(LIST_PODMAN)?
+    assert list[0].networks == ["bridge"] && list[1].networks.len() == 0u64 && list[2].networks == ["podman"]
+}
+
+test "the advice for podman tells missing, off and no machine apart" {
+    let m = Machine { release: "ID=fedora", installed: false, systemd: true }
+    assert advise_podman(.Missing, m) is .Some(h) && h.command == "sudo dnf install podman"
+    let ready = Machine { release: "", installed: true, systemd: true }
+    assert advise_podman(.Dropped, ready) is .Some(h) && h.command == "systemctl --user enable --now podman.socket"
+    assert advise_podman(.Remote, ready) == .None && podman_install("") == PODMAN_GUIDE
+    assert advise_machine(.Missing, "") is .Some(h) && h.command == "podman machine init --now"
+    assert advise_machine(.Missing, PODMAN_MACHINE) is .Some(h) && h.command == "podman machine start"
+    assert advise_machine(.Missing, "casa") is .Some(h) && h.command == "podman machine start casa"
+}
+
+test "podman's own login is used first, and only with podman" {
+    provide { std.sys.Host } {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/d")?
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.write_text("/p/auth.json", r#"{"auths":{"docker.io":{"auth":"bWFyaWE6czplOmE="}}}"#)?
+            let look = Lookup { host: "", context: "", folder: "/d", podman: PodmanPlace { logins: "/p" } }
+            assert login_for(look, "", "nginx") == ""
+            assert opened(login_for(look.choosing(.Podman), "", "nginx")).contains("\"username\":\"maria\"")
+            std.sys.write_text("/d/config.json", r#"{"auths":{"ghcr.io":{"auth":"bWFyaWE6czplOmE="}}}"#)?
+            assert login_for(look.choosing(.Podman), "", "ghcr.io/a/b") != ""
+        }
+    }
+}

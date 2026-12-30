@@ -15,3 +15,10 @@ test "remote addresses are refused" {
     assert Endpoint.parse("unix://relative.sock") is .None
     assert Endpoint.parse("") is .None
 }
+
+test "an address goes to text and back" {
+    for host in ["npipe:////./pipe/podman-machine-default", "unix:///run/user/1000/podman/podman.sock"] {
+        let at = Endpoint.parse(host) ?? Endpoint.Socket { path: "" }
+        assert at.host() == host
+    }
+}

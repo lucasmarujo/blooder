@@ -8,6 +8,18 @@ const SWITCH_LOG: str = "motor.log"
 const REG_NS: u64 = 15_000_000_000u64
 const RUN_KEY: str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 
+@derive(Copy, Eq, Show) pub enum Motor { Docker, Blooder, Podman }
+
+fn Motor.brand(m: Motor) -> docker_api.Brand { if m is .Podman { .Podman } else { .Docker } }
+
+fn State.owns(s: State) -> bool { s.motor is .Blooder }
+
+fn State.engine_name(s: State) -> str { if s.owns() { "Blooder" } else { s.brand.title() } }
+
+fn State.brand_name(s: State) -> str { s.brand.title() }
+
+fn State.offers_podman(s: State) -> bool { s.motor is .Docker && s.podman_near }
+
 fn tools_near(app: str, home: str) -> Tools needs { std.sys.Fs } {
     let cli = std.path.join(std.path.join(std.path.parent_in(std.path.host_flavor(), app) ?? "", "bin"), "blooder.exe")
     if std.sys.Fs.exists(cli) ?? false { Tools { cli, home: home.clone(), app: app.clone() } } else { Tools {} }
@@ -51,7 +63,7 @@ fn autostart_args(t: Tools, on: bool) -> Vec<str> {
 
 fn set_autostart(t: Tools, on: bool) -> words.Text needs { std.sys.Process } { call("reg.exe", autostart_args(t, on), REG_NS) }
 
-fn State.prefs(s: State) -> Prefs { Prefs { claro: !s.dark, motor: s.own, com_windows: s.autostart, idioma: s.lang.code() } }
+fn State.prefs(s: State) -> Prefs { Prefs { claro: !s.dark, motor: s.owns(), podman: s.motor is .Podman, com_windows: s.autostart, idioma: s.lang.code() } }
 
 fn State.speak(mut s: State, lang: words.Lang) {
     s.lang = lang
@@ -61,28 +73,30 @@ fn State.speak(mut s: State, lang: words.Lang) {
 fn State.adopt(mut s: State, prefs: Prefs, can_own: bool, limits: engine.Config) {
     s.dark = !prefs.claro
     s.can_own = can_own
-    s.own = can_own && prefs.motor
+    s.motor = if can_own && prefs.motor { .Blooder } else if prefs.podman { .Podman } else { .Docker }
+    s.brand = s.motor.brand()
     s.autostart = prefs.com_windows
     s.limits = limits
-    if s.own { s.switch_power(true) }
+    if s.owns() { s.switch_power(true) }
 }
 
-fn State.use_own(mut s: State, own: bool) {
-    if !s.can_own || s.own == own || !(s.power is .Idle) { return }
+fn State.use_motor(mut s: State, motor: Motor) {
+    if (motor is .Blooder && !s.can_own) || s.motor == motor || !(s.power is .Idle) { return }
+    s.motor = motor
     s.lose(.Nothing)
-    s.own = own
+    s.advice = .None
     s.link = .Connecting
     s.selected = .None
     s.containers = []
     s.projects = []
     s.rebuild()
-    s.outbox.push(.Engine(own))
+    s.outbox.push(.Engine(motor))
     s.outbox.push(.Save(s.prefs()))
-    if own { s.switch_power(true) }
+    if s.owns() { s.switch_power(true) }
 }
 
 fn State.switch_power(mut s: State, on: bool) {
-    if !s.own || !(s.power is .Idle) { return }
+    if !s.owns() || !(s.power is .Idle) { return }
     s.alert = .Nothing
     s.power = if on { .Starting } else { .Stopping }
     s.outbox.push(.Power(on))
